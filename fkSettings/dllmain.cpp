@@ -21,6 +21,7 @@ typedef struct IUnknown IUnknown;
 #include <string>
 #include <vector>
 #include <cstdio>
+#include <cwchar>
 #include "DirectPlayCompat.h"
 
 #ifdef _X86_
@@ -774,6 +775,7 @@ void shutdown() {
 }
 
 bool Initialized = false;
+static bool moduleEnabled = false;
 
 BOOL APIENTRY DllMain( HMODULE hModule,
                        DWORD  ul_reason_for_call,
@@ -784,6 +786,16 @@ BOOL APIENTRY DllMain( HMODULE hModule,
     {
     case DLL_PROCESS_ATTACH:
     {
+        wchar_t modulePath[MAX_PATH] = {};
+        const DWORD length = GetModuleFileNameW(hModule, modulePath, MAX_PATH);
+        if (!length || length >= MAX_PATH)
+            return TRUE;
+        const wchar_t* filename = wcsrchr(modulePath, L'\\');
+        filename = filename ? filename + 1 : modulePath;
+        if (_wcsicmp(filename, L"fkSettings.dll") != 0)
+            return TRUE; // Renamed copies stay inactive without a loader error.
+        moduleEnabled = true;
+
         ColourMaps::BeginDiagnostics(hModule);
         createAdvancedOptions = FileExists("settings.exe");
 
@@ -921,6 +933,9 @@ BOOL APIENTRY DllMain( HMODULE hModule,
     case DLL_THREAD_DETACH:
         break;
     case DLL_PROCESS_DETACH:
+        // Renamed copies never initialized any features and need no cleanup.
+        if (!moduleEnabled)
+            break;
         ColourMaps::Shutdown();
         if(Initialized && lpReserved)
             shutdown();
