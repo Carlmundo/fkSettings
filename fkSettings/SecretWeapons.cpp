@@ -207,45 +207,102 @@ namespace
         return width;
     }
 
+    void SetTextIfChanged(HWND control, const wchar_t* text)
+    {
+        const int length = GetWindowTextLengthW(control);
+        std::wstring current(static_cast<size_t>(length) + 1, L'\0');
+        const int copied = GetWindowTextW(control, &current[0], length + 1);
+        current.resize(copied >= 0 ? static_cast<size_t>(copied) : 0);
+        if (current != text)
+            SetWindowTextW(control, text);
+    }
+
+    void SetBoundsIfChanged(HWND panel, HWND control, const RECT& bounds)
+    {
+        RECT current{};
+        GetWindowRect(control, &current);
+        MapWindowPoints(nullptr, panel, reinterpret_cast<POINT*>(&current), 2);
+        if (!EqualRect(&current, &bounds))
+            MoveWindow(control, bounds.left, bounds.top,
+                bounds.right - bounds.left, bounds.bottom - bounds.top, TRUE);
+    }
+
+    void SetVisibleIfChanged(HWND control, bool visible)
+    {
+        const bool isVisible = (GetWindowLongW(control, GWL_STYLE) & WS_VISIBLE) != 0;
+        if (isVisible != visible)
+            ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+    }
+
     void Scroll(Editor& editor, int position)
     {
-        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE};
+        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
         GetScrollInfo(editor.panel, SB_VERT, &info);
         const int maximum = (std::max)(0, info.nMax - static_cast<int>(info.nPage) + 1);
         position = (std::max)(0, (std::min)(position, maximum));
         const int old = editor.scroll;
         editor.scroll = position;
-        SetScrollPos(editor.panel, SB_VERT, position, TRUE);
-        if (old == position) return;
-        // Move every row, including controls currently outside the viewport.
-        const int delta = old - position;
-        for (HWND child = GetWindow(editor.panel, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        if (old != position)
         {
-            RECT bounds;
-            GetWindowRect(child, &bounds);
-            MapWindowPoints(nullptr, editor.panel, reinterpret_cast<POINT*>(&bounds), 2);
-            SetWindowPos(child, nullptr, bounds.left, bounds.top + delta, 0, 0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            // BitBlt the visible client area and move every child atomically,
+            // including off-screen rows, matching MFC CScrollView::ScrollWindow.
+            ScrollWindowEx(editor.panel, 0, old - position, nullptr, nullptr, nullptr, nullptr,
+                SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
         }
-        RedrawWindow(editor.panel, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        if (info.nPos != position)
+        {
+            SCROLLINFO update{sizeof(update), SIF_POS};
+            update.nPos = position;
+            SetScrollInfo(editor.panel, SB_VERT, &update, TRUE);
+        }
+        if (old != position && IsWindowVisible(editor.panel))
+            RedrawWindow(editor.panel, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
 
     void RefreshProperties(Editor& editor)
     {
-        // Restore the content origin before changing which rows are present.
-        const int oldScroll = editor.layoutWeapon == editor.secretIndex ? editor.scroll : 0;
-        Scroll(editor, 0);
-        if (editor.layoutWeapon != editor.secretIndex)
+        const bool switchingWeapon = editor.layoutWeapon != editor.secretIndex;
+        const auto& weapon = Settings::Weapons[editor.secretIndex];
+        RECT client{};
+        GetClientRect(editor.panel, &client);
+        int contentBottom = editor.rowRects[1].bottom;
+        int rowOffset = editor.rowHeight;
+        for (size_t field = 0; field < weapon.count; ++field)
+        {
+            const auto property = weapon.properties[field];
+            for (size_t part = 0; part < 3; ++part)
+            {
+                if (property == Settings::Remembered && part == 2) continue;
+                RECT bounds = property == Settings::Remembered && part < 2 ? editor.checkRects[part] : editor.rowRects[part];
+                if (property == Settings::Remembered && part < 2)
+                    OffsetRect(&bounds, 0, editor.rowRects[0].top);
+                OffsetRect(&bounds, 0, rowOffset);
+                contentBottom = (std::max)(contentBottom, static_cast<int>(bounds.bottom));
+            }
+            rowOffset += property == Settings::Remembered ? 2 * editor.checkHeight : editor.rowHeight;
+        }
+        const int scrollMax = contentBottom + 16 - 1; // Native form view's bottom padding.
+        const int maxScroll = (std::max)(0, scrollMax - static_cast<int>(client.bottom) + 1);
+        const int targetScroll = switchingWeapon ? 0 : (std::max)(0, (std::min)(editor.scroll, maxScroll));
+        const bool suppressRedraw = switchingWeapon && (GetWindowLongW(editor.panel, GWL_STYLE) & WS_VISIBLE) != 0;
+        if (suppressRedraw)
+            SendMessageW(editor.panel, WM_SETREDRAW, FALSE, 0);
+        if (switchingWeapon)
             for (size_t p = 0; p < Settings::None; ++p)
                 for (HWND control : {editor.propertyLabels[p], editor.propertyControls[p], editor.propertyValues[p]})
-                    ShowWindow(control, SW_HIDE);
+                    SetVisibleIfChanged(control, false);
         editor.layoutWeapon = editor.secretIndex;
-        const auto& weapon = Settings::Weapons[editor.secretIndex];
+        editor.scroll = targetScroll;
+        const HWND stockControls[] = {GetDlgItem(editor.panel, 5000), editor.slider, editor.value};
+        for (size_t part = 0; part < 3; ++part)
+        {
+            RECT bounds = editor.rowRects[part];
+            OffsetRect(&bounds, 0, -targetScroll);
+            if (stockControls[part])
+                SetBoundsIfChanged(editor.panel, stockControls[part], bounds);
+        }
         HWND previous = editor.slider;
-        int rowOffset = editor.rowHeight;
-        int contentBottom = editor.rowRects[1].bottom;
-        RECT client;
-        GetClientRect(editor.panel, &client);
+        rowOffset = editor.rowHeight;
         // The shared contract defines both the visual order and byte order.
         for (size_t field = 0; field < weapon.count; ++field)
         {
@@ -255,7 +312,7 @@ namespace
             const HWND control = editor.propertyControls[property];
             const HWND readout = editor.propertyValues[property];
             wchar_t text[256]{};
-            SetWindowTextW(label, NativeText(LabelId(property)).c_str());
+            SetTextIfChanged(label, NativeText(LabelId(property)).c_str());
             const HWND rows[] = {label, control, readout};
             const bool unitReadout = property == Settings::HomingDelay || property == Settings::HomingTime || property == Settings::LandSinkRate;
             const int readoutRight = (std::min)(editor.rowRects[2].right, client.right - 4);
@@ -272,32 +329,54 @@ namespace
                     bounds = editor.checkRects[part];
                     OffsetRect(&bounds, 0, editor.rowRects[0].top);
                 }
-                OffsetRect(&bounds, 0, rowOffset);
-                MoveWindow(rows[part], bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, TRUE);
+                OffsetRect(&bounds, 0, rowOffset - targetScroll);
+                SetBoundsIfChanged(editor.panel, rows[part], bounds);
                 const bool visible = property != Settings::Remembered || part != 2;
-                ShowWindow(rows[part], visible ? SW_SHOW : SW_HIDE);
-                if (visible) contentBottom = (std::max)(contentBottom, static_cast<int>(bounds.bottom));
+                SetVisibleIfChanged(rows[part], visible);
             }
-            SetWindowPos(control, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (GetWindow(previous, GW_HWNDNEXT) != control)
+                SetWindowPos(control, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             previous = control;
             if (property == Settings::Remembered)
-                SendMessageW(control, BM_SETCHECK, value ? BST_CHECKED : BST_UNCHECKED, 0);
+            {
+                const LRESULT desired = value ? BST_CHECKED : BST_UNCHECKED;
+                if (SendMessageW(control, BM_GETCHECK, 0, 0) != desired)
+                    SendMessageW(control, BM_SETCHECK, desired, 0);
+            }
             else
             {
-                SendMessageW(control, TBM_SETRANGEMIN, FALSE, Settings::Minimum(property));
-                SendMessageW(control, TBM_SETRANGEMAX, FALSE, Settings::Maximum(property));
-                SendMessageW(control, TBM_SETTICFREQ, Settings::Width(property) == 2 ? 500 : 10, 0);
-                SendMessageW(control, TBM_SETPOS, TRUE, value);
+                const int minVal = Settings::Minimum(property);
+                const int maxVal = Settings::Maximum(property);
+                if (SendMessageW(control, TBM_GETRANGEMIN, 0, 0) != minVal)
+                    SendMessageW(control, TBM_SETRANGEMIN, FALSE, minVal);
+                if (SendMessageW(control, TBM_GETRANGEMAX, 0, 0) != maxVal)
+                    SendMessageW(control, TBM_SETRANGEMAX, FALSE, maxVal);
+                if (switchingWeapon)
+                    SendMessageW(control, TBM_SETTICFREQ, Settings::Width(property) == 2 ? 500 : 10, 0);
+                if (SendMessageW(control, TBM_GETPOS, 0, 0) != value)
+                    SendMessageW(control, TBM_SETPOS, TRUE, value);
                 PropertyText(property, value, text);
-                SetWindowTextW(readout, text);
+                SetTextIfChanged(readout, text);
             }
             rowOffset += property == Settings::Remembered ? 2 * editor.checkHeight : editor.rowHeight;
         }
-        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
-        info.nMax = contentBottom + 16 - 1; // Native form view's bottom padding.
-        info.nPage = client.bottom;
-        SetScrollInfo(editor.panel, SB_VERT, &info, TRUE);
-        Scroll(editor, oldScroll);
+        SCROLLINFO current{sizeof(current), SIF_RANGE | SIF_PAGE | SIF_POS};
+        GetScrollInfo(editor.panel, SB_VERT, &current);
+        if (current.nMin != 0 || current.nMax != scrollMax ||
+            current.nPage != static_cast<UINT>(client.bottom) || current.nPos != targetScroll)
+        {
+            SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
+            info.nMax = scrollMax;
+            info.nPage = client.bottom;
+            info.nPos = targetScroll;
+            SetScrollInfo(editor.panel, SB_VERT, &info, !suppressRedraw);
+        }
+        if (suppressRedraw)
+        {
+            SendMessageW(editor.panel, WM_SETREDRAW, TRUE, 0);
+            RedrawWindow(editor.panel, nullptr, nullptr,
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        }
     }
 
     LRESULT CALLBACK PropertyFocus(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
@@ -321,10 +400,11 @@ namespace
     void Refresh(Editor& editor)
     {
         const auto stock = secretStocks[editor.secretIndex];
-        SendMessageW(editor.slider, TBM_SETPOS, TRUE, stock);
-        SetWindowTextW(GetDlgItem(editor.panel, 5000), NativeText(5000).c_str());
+        if (SendMessageW(editor.slider, TBM_GETPOS, 0, 0) != static_cast<LRESULT>(stock))
+            SendMessageW(editor.slider, TBM_SETPOS, TRUE, stock);
+        SetTextIfChanged(GetDlgItem(editor.panel, 5000), NativeText(5000).c_str());
         const auto text = stock == 10 ? NativeText(4950) : std::to_wstring(stock);
-        SetWindowTextW(editor.value, text.c_str());
+        SetTextIfChanged(editor.value, text.c_str());
         RefreshProperties(editor);
     }
 
@@ -368,7 +448,7 @@ namespace
         if (message == WM_VSCROLL || message == WM_MOUSEWHEEL)
         {
             int position = editor.scroll;
-            if (message == WM_MOUSEWHEEL) position -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * editor.rowHeight;
+            if (message == WM_MOUSEWHEEL) position -= MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), editor.rowHeight, WHEEL_DELTA);
             else switch (LOWORD(wParam))
             {
             case SB_LINEUP: position -= editor.rowHeight / 2; break;
@@ -434,7 +514,8 @@ namespace
             if (stock != secretStocks[editor.secretIndex])
             {
                 secretStocks[editor.secretIndex] = stock;
-                Refresh(editor);
+                const auto text = stock == 10 ? NativeText(4950) : std::to_wstring(stock);
+                SetTextIfChanged(editor.value, text.c_str());
                 // Stock is already in our backing state. The native dirty flag
                 // means a native page has controls to commit on WM_SHOWWINDOW
                 // (including Alt+Tab); it must not be set for this Win32 panel.

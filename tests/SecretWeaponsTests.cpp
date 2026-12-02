@@ -942,6 +942,59 @@ static void EditorTests()
     Check((GetWindowLongW(page, GWL_STYLE) & WS_VISIBLE) == 0, "hide native page");
     Check((GetWindowLongW(editor->panel, GWL_STYLE) & WS_VISIBLE) != 0, "show secret panel");
     ShowWindow(root, SW_SHOWNOACTIVATE);
+    {
+        struct PaintSpy { int erase = 0; int paint = 0; };
+        auto spyProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) -> LRESULT {
+            auto* spy = reinterpret_cast<PaintSpy*>(ref);
+            if (msg == WM_ERASEBKGND) ++spy->erase;
+            if (msg == WM_PAINT) ++spy->paint;
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        };
+        auto pump = []() {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        };
+        HWND interiorSlider = editor->propertyControls[SW::Settings::Delay];
+        HWND offscreenSlider = editor->propertyControls[SW::Settings::ExplosionBias];
+        const auto offscreenInitial = boundsInPanel(offscreenSlider);
+        PaintSpy spy{}, panelSpy{};
+        Check(SetWindowSubclass(editor->panel, spyProc, 2, reinterpret_cast<DWORD_PTR>(&panelSpy)) != FALSE &&
+            SetWindowSubclass(interiorSlider, spyProc, 2, reinterpret_cast<DWORD_PTR>(&spy)) != FALSE,
+            "install visible-scroll repaint spy");
+        RedrawWindow(root, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        pump();
+        Check(panelSpy.erase > 0 && spy.erase > 0 && spy.paint > 0,
+            "secret panel and its controls paint unclipped inside Dialog 200's enclosing frames");
+        spy = {};
+        panelSpy = {};
+        SW::Scroll(*editor, 20);
+        SendMessageW(editor->panel, WM_VSCROLL, SB_LINEDOWN, 0);
+        SendMessageW(editor->panel, WM_VSCROLL, SB_LINEUP, 0);
+        SendMessageW(editor->panel, WM_VSCROLL, SB_ENDSCROLL, 0);
+        pump();
+        Check(editor->scroll == 20 && boundsInPanel(offscreenSlider).top == offscreenInitial.top - 20,
+            "visible scroll moves off-screen controls accurately");
+        Check(panelSpy.erase > 0 && spy.erase == 0 && spy.paint == 0,
+            "visible scrolling repaints only the exposed strip without erasing already-visible controls");
+        SW::Refresh(*editor);
+        pump();
+        Check(editor->scroll == 20 && spy.erase == 0 && spy.paint == 0,
+            "same-weapon refresh preserves scroll without repainting unchanged controls");
+        SendMessageW(editor->slider, TBM_SETPOS, TRUE, 3);
+        SendMessageW(editor->panel, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(editor->slider));
+        pump();
+        Check(editor->scroll == 20 && SW::secretStocks[0] == 3 && spy.erase == 0 && spy.paint == 0,
+            "stock slider edits do not re-layout or repaint unrelated rows");
+        SendMessageW(editor->slider, TBM_SETPOS, TRUE, 0);
+        SendMessageW(editor->panel, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(editor->slider));
+        SW::Scroll(*editor, 0);
+        SendMessageW(editor->panel, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+        pump();
+        Check(editor->scroll == 0 && boundsInPanel(offscreenSlider).top == offscreenInitial.top,
+            "visible scroll back to top restores positions cleanly");
+        RemoveWindowSubclass(editor->panel, spyProc, 2);
+        RemoveWindowSubclass(interiorSlider, spyProc, 2);
+    }
     Check((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
         (GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT),
         "all ancestors of stock slider participate in outer dialog navigation");
