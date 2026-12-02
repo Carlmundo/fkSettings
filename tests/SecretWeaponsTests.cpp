@@ -7,6 +7,7 @@
 namespace FN = FrontendNetwork;
 
 namespace SW = SecretWeapons;
+static std::vector<std::string> nativeResourcePaths;
 
 static void Check(bool value, const char* description)
 {
@@ -95,18 +96,21 @@ static void SchemeTests()
             SW::secretStocks[i] = (stock + i) % 100;
         const auto stocks = SW::secretStocks;
         Check(SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "save payload");
-        Check(ftell(stream) == 0x1504, "extension file length");
+        Check(ftell(stream) == 0x1532, "extension file length");
         fflush(stream);
         fseek(stream, 0x14e0, SEEK_SET);
-        std::array<BYTE, 36> trailer{};
+        std::array<BYTE, 82> trailer{};
         Check(fread(trailer.data(), 1, trailer.size(), stream) == trailer.size(), "read saved trailer");
         Check(memcmp(trailer.data(), "PLUS", 4) == 0, "PLUS signature at native payload end");
+        const size_t groupOffsets[]{0,13,22,31,40,50,59,66};
         for (size_t i = 0; i < stocks.size(); ++i)
         {
-            const size_t offset = 4 + i * 4;
-            Check(trailer[offset] == stocks[i] && trailer[offset + 1] == 0 &&
-                trailer[offset + 2] == 0 && trailer[offset + 3] == 0,
-                "little-endian stocks immediately follow PLUS without a version field");
+            const size_t offset = 4 + groupOffsets[i];
+            Check(trailer[offset] == stocks[i],"each weapon group starts with one stock byte");
+            const size_t propertyOffset=SW::Settings::Weapons[i].offset;
+            const size_t end=i+1<stocks.size() ? SW::Settings::Weapons[i+1].offset : SW::Settings::ByteCount;
+            Check(!memcmp(trailer.data()+offset+1,SW::secretProperties.data()+propertyOffset,end-propertyOffset),
+                "each weapon's properties immediately follow its one-byte stock in frontend order");
         }
         fseek(stream, 24, SEEK_SET);
         SW::secretStocks.fill(8);
@@ -120,18 +124,26 @@ static void SchemeTests()
         FILE* stream = nullptr;
         Check(fopen_s(&stream, "Release/secret-weapons-test.wep", "w+b") == 0, "open legacy fixture");
         fwrite(expected.data(), 1, expected.size() - (malformed == 5 ? 1 : 0), stream);
-        SW::SchemeExtension extension{ { 'P', 'L', 'U', 'S' }, {} };
-        extension.stocks.fill(7);
+        SW::SchemeExtension extension{};
+        std::array<uint32_t,8> savedStocks{}; savedStocks.fill(7);
+        extension.values=SW::EncodeSchemeValues(savedStocks,SW::Settings::Defaults());
         if (malformed == 1) extension.magic[0] = 'X';
-        if (malformed == 2) extension.stocks.front() = 100;
-        if (malformed == 3) extension.stocks.back() = 100;
+        if (malformed == 2) extension.values.front() = 100;
+        if (malformed == 3) extension.values[66] = 100;
         if (malformed >= 1 && malformed <= 4)
             fwrite(&extension, 1, malformed == 4 ? 8 : sizeof(extension), stream);
         fflush(stream);
         rewind(stream);
         SW::secretStocks.fill(9);
         SW::ReadFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream);
-        Check(SW::secretStocks == decltype(SW::secretStocks){}, "legacy or invalid extension resets all stocks");
+        decltype(SW::secretStocks) expectedStocks{};
+        if(malformed==2 || malformed==3)
+        {
+            expectedStocks.fill(7);
+            expectedStocks[malformed==2 ? 0 : 7]=0;
+        }
+        if(malformed==4) expectedStocks[0]=7;
+        Check(SW::secretStocks==expectedStocks,"missing or invalid stock bytes default without discarding valid stocks");
         fclose(stream);
     }
     FILE* stream = nullptr;
@@ -208,7 +220,7 @@ static void NetworkTests()
                     FN::SendPacketToPlayer(lobby.data(), nullptr, host, 9876, native.data(), native.size());
                 Check(sentObject == lobby.data() && sentSession == host &&
                     sentPlayer == (broadcast ? 0xffffffff : 9876), "preserve transport object, session and join target");
-                Check(sentPacket.size() == 0x664 && memcmp(sentPacket.data(), native.data(), native.size()) == 0,
+                Check(sentPacket.size() == SW::NetworkPacket{}.size() && memcmp(sentPacket.data(), native.data(), native.size()) == 0,
                     "append extension without altering 1600-byte normal weapon packet");
                 Check(memcmp(sentPacket.data() + 0x640, "PLUS", 4) == 0, "network extension has PLUS and no version");
                 SW::secretStocks.fill(5); // A client's unrelated local scheme.
@@ -231,7 +243,7 @@ static void NetworkTests()
             SW::secretStocks.fill(0); // Default must clear clients too.
             FN::SendPacketToAll(lobby.data(), nullptr, host, native.data(), native.size());
             if (malformed == 1) sentPacket.resize(native.size()); // Unmodified host.
-            if (malformed == 2) sentPacket[sentPacket.size() - sizeof(uint32_t)] = 100; // Last DWORD > 99.
+            if (malformed == 2) sentPacket[native.size() + 4 + 7 * sizeof(uint32_t)] = 100; // Last stock DWORD > 99.
             if (malformed == 3) sentPacket[native.size()] = 'X';
             if (malformed == 4) sentPacket.resize(sentPacket.size() - 4);
             if (malformed == 5) sentPacket.push_back(0);
@@ -315,6 +327,213 @@ static void StockTests()
                 Check(object[0x1c + weapon.stockOffset + team * 0x108] == 0xff, "all-weapons cheat preserved");
         cheat = false;
     }
+}
+
+static SW::Settings::Bytes PropertyPattern()
+{
+    auto bytes = SW::Settings::Defaults();
+    for (const auto& weapon : SW::Settings::Weapons)
+        for (size_t i = 0; i < weapon.count; ++i)
+        {
+            const auto property = weapon.properties[i];
+            const int value = property == SW::Settings::Remembered ? 1 : property == SW::Settings::Retreat ? -1 :
+                static_cast<int>(19 + weapon.offset + i) % (SW::Settings::Maximum(property) + 1);
+            SW::Settings::Write(bytes, SW::Settings::FieldOffset(weapon, i), property,
+                SW::Settings::Width(property) == 2 ? 1234 + int(i) : value);
+        }
+    return bytes;
+}
+
+static void PartialSchemeTests()
+{
+    namespace S=SW::Settings;
+    auto payload=SW::image+0x187648;
+    const std::vector<BYTE> native(payload,payload+SW::NativeSchemePayloadSize);
+    const BYTE header[24]{};
+    std::array<uint32_t,8> stocks{};
+    for(size_t i=0;i<stocks.size();++i) stocks[i]=11+static_cast<uint32_t>(i);
+    auto properties=PropertyPattern();
+    S::Set(properties,7,S::HomingDelay,1234); S::Set(properties,7,S::HomingTime,8765);
+    SW::SchemeExtension extension{};
+    extension.values=SW::EncodeSchemeValues(stocks,properties);
+    std::vector<BYTE> bytes(sizeof(extension)+3,0xA5);
+    memcpy(bytes.data(),&extension,sizeof(extension));
+    const auto defaults=S::Defaults();
+    const size_t groupOffsets[]{0,13,22,31,40,50,59,66};
+    for(size_t length=0;length<=bytes.size();++length)
+    {
+        FILE* file=nullptr;
+        Check(tmpfile_s(&file)==0 && file,"open compact extension fixture");
+        fwrite(header,1,sizeof(header),file); fwrite(native.data(),1,native.size(),file);
+        fwrite(bytes.data(),1,length,file); fseek(file,sizeof(header),SEEK_SET);
+        SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
+        Check(SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,file)==SW::NativeWeaponCount,
+            "compact extension preserves native read result");
+        fclose(file);
+        decltype(SW::secretStocks) expectedStocks{};
+        auto expectedProperties=defaults;
+        if(length==36)
+        {
+            // This exact total size is reserved for 1.7.1, even for a compact prefix.
+            for(size_t i=0;i<stocks.size();++i)
+            {
+                uint32_t value=0;
+                for(size_t b=0;b<4;++b) value|=uint32_t(bytes[4+i*4+b])<<(8*b);
+                if(value<=99) expectedStocks[i]=value;
+            }
+        }
+        else if(length>=4)
+        {
+            for(size_t i=0;i<stocks.size();++i)
+            {
+                const size_t stockOffset=4+groupOffsets[i];
+                if(stockOffset<length && bytes[stockOffset]<=99) expectedStocks[i]=bytes[stockOffset];
+                const size_t begin=S::Weapons[i].offset;
+                const size_t end=i+1<stocks.size() ? S::Weapons[i+1].offset : S::ByteCount;
+                for(size_t j=0;j<end-begin && stockOffset+1+j<length;++j)
+                    expectedProperties[begin+j]=bytes[stockOffset+1+j];
+            }
+        }
+        Check(SW::secretStocks==expectedStocks && SW::secretProperties==expectedProperties,
+            "compact prefixes default missing bytes while reserving exact 1.7.1 size");
+        Check(!memcmp(payload,native.data(),native.size()),"file decoding preserves native weapon bytes");
+        if(length==0) Check(SW::secretProperties==defaults,"vanilla file uses native secret defaults");
+        if(length==sizeof(extension)-1)
+            Check(S::Get(SW::secretProperties,7,S::HomingTime)==9789 && SW::secretStocks==stocks,
+                "compact partial homing word retains available byte and defaults missing byte");
+    }
+    SW::SchemeExtension171 legacy{{'P','L','U','S'},{{0,1,9,10,11,98,99,42}}};
+    std::vector<BYTE> legacyBytes(sizeof(legacy)+1,0);
+    memcpy(legacyBytes.data(),&legacy,sizeof(legacy));
+    for(int extra : {-1,0,1})
+    {
+        FILE* file=nullptr; Check(tmpfile_s(&file)==0 && file,"open 1.7.1 size fixture");
+        fwrite(header,1,sizeof(header),file); fwrite(native.data(),1,native.size(),file);
+        fwrite(legacyBytes.data(),1,legacyBytes.size()-1+extra,file);
+        Check(ftell(file)==0x1504+extra,"1.7.1 exact file-size boundary");
+        fseek(file,sizeof(header),SEEK_SET);
+        SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
+        SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,file); fclose(file);
+        if(extra==0)
+        {
+            Check(SW::secretStocks==legacy.stocks && SW::secretProperties==defaults,
+                "exact 5380-byte 1.7.1 file loads eight DWORD stocks and defaults new properties");
+            FILE* upgraded=nullptr; Check(tmpfile_s(&upgraded)==0 && upgraded,"open upgraded scheme fixture");
+            fwrite(header,1,sizeof(header),upgraded);
+            SW::WriteFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded);
+            Check(ftell(upgraded)==5426,"saving 1.7.1 scheme upgrades to current compact size");
+            fseek(upgraded,sizeof(header),SEEK_SET);
+            SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
+            SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded); fclose(upgraded);
+            Check(SW::secretStocks==legacy.stocks && SW::secretProperties==defaults,"1.7.1 to current round trip preserves stocks");
+        }
+        else Check(SW::secretStocks!=legacy.stocks,"1.7.1 decoder requires exactly 5380 bytes");
+    }
+    stocks[2]=100; S::Set(properties,0,S::Remembered,2); S::Set(properties,7,S::HomingDelay,10001);
+    extension.values=SW::EncodeSchemeValues(stocks,properties);
+    FILE* file=nullptr; Check(tmpfile_s(&file)==0 && file,"open invalid compact field fixture");
+    fwrite(header,1,sizeof(header),file); fwrite(native.data(),1,native.size(),file);
+    fwrite(&extension,1,sizeof(extension),file); fseek(file,sizeof(header),SEEK_SET);
+    SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,file); fclose(file);
+    stocks[2]=0; S::Set(properties,0,S::Remembered,0); S::Set(properties,7,S::HomingDelay,100);
+    Check(SW::secretStocks==stocks && SW::secretProperties==properties,"invalid compact fields default independently");
+    puts("PASS: vanilla, exact 1.7.1 size, compact grouped stocks/properties, upgrade saves, short prefixes and future trailing bytes");
+}
+
+static void ReceiveProperties(void*, uint32_t, const void*, uint32_t) {}
+
+static void PropertyTextTests(const char* path)
+{
+    HMODULE resources=LoadLibraryExA(path,nullptr,LOAD_LIBRARY_AS_DATAFILE);
+    Check(resources!=nullptr,"load native value-format resources");
+    const auto previous=SW::resourceModule;
+    SW::resourceModule=resources;
+    wchar_t actual[256]{},unit[128]{};
+    for(int value : {0,1,75,255})
+    {
+        Check(LoadStringW(resources,value==1 ? 194 : 190,unit,128)!=0,"native Point/Points string exists");
+        SW::PropertyText(SW::Settings::Damage,value,actual);
+        Check(std::wstring(actual)==std::to_wstring(value)+L" "+unit,"damage uses native localized Point/Points suffix");
+    }
+    for(auto property : {SW::Settings::ClusterPower,SW::Settings::CrateWeight,SW::Settings::BlastPower,SW::Settings::ExplosionBias})
+        for(int value : {0,1,100})
+        {
+            SW::PropertyText(property,value,actual);
+            Check(std::wstring(actual)==std::to_wstring(value)+L" %","percentage uses native suffix and spacing");
+        }
+    for(auto property : {SW::Settings::Delay,SW::Settings::CrateAmmo,SW::Settings::Bomblets,SW::Settings::BombDamage,SW::Settings::ClusterCount,SW::Settings::ClusterDamage,SW::Settings::OverrideFuse})
+    {
+        SW::PropertyText(property,5,actual);
+        Check(wcscmp(actual,L"5")==0,"plain native weapon values retain numeric formatting");
+    }
+    for(int value : {0,1,64,255})
+    {
+        Check(LoadStringW(resources,191,unit,128)!=0,"native Pixels string exists");
+        SW::PropertyText(SW::Settings::LandSinkRate,value,actual);
+        Check(std::wstring(actual)==std::to_wstring(value)+L" "+unit,"land sink rate uses native localized Pixels suffix");
+    }
+    for(int value : {0,60,255})
+    {
+        SW::PropertyText(SW::Settings::ClusterAngle,value,actual);
+        Check(std::wstring(actual)==std::to_wstring(value)+L" \x00BA","cluster angle uses native angle suffix");
+    }
+    for(auto property : {SW::Settings::HomingDelay,SW::Settings::HomingTime})
+        for(int value : {0,1,10,100,1000,1001,1234,9900,10000})
+        {
+            LoadStringW(resources,value==1000 ? 192 : 188,unit,128);
+            SW::PropertyText(property,value,actual);
+            const auto expected=std::to_wstring(value/1000)+L"."+(value%1000<10 ? L"0" : L"")+std::to_wstring(value%1000)+L" "+unit;
+            Check(std::wstring(actual)==expected,"homing uses native millisecond formatting and localized Second/Seconds");
+        }
+    for(int value : {-1,0})
+    {
+        LoadStringW(resources,value<0 ? 4951 : 99,unit,128);
+        SW::PropertyText(SW::Settings::Retreat,value,actual);
+        Check(wcscmp(actual,unit)==0,"retreat uses native No retreat and Default captions");
+    }
+    SW::resourceModule=previous;
+    FreeLibrary(resources);
+    puts("PASS: native localized Point/Points, percentage suffixes, retreat endpoints and plain numeric values");
+}
+
+static void PropertyTests()
+{
+    namespace S = SW::Settings;
+    const auto pattern = PropertyPattern();
+    Check(S::Valid(pattern) && pattern.size() == 70 && S::FileSize == 101, "property ranges and exact grouped contract");
+    const size_t offsets[]{0,12,20,28,36,45,53,59};
+    for (size_t i=0; i<S::WeaponCount; ++i)
+        Check(S::Weapons[i].offset == offsets[i], "independent weapon-group byte offsets");
+    FILE* file=nullptr;
+    Check(tmpfile_s(&file)==0 && file, "open property scheme fixture");
+    SW::secretProperties=pattern;
+    auto payload=SW::image+0x187648;
+    SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, file);
+    Check(ftell(file)==static_cast<long>(SW::NativeSchemePayloadSize+sizeof(SW::SchemeExtension)), "scheme carries every property byte");
+    rewind(file);
+    SW::secretProperties=S::Defaults();
+    SW::ReadFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount,file);
+    Check(SW::secretProperties==pattern,"all signed, byte and millisecond properties round trip through scheme");
+    fclose(file);
+    std::array<BYTE,SW::NativeWeaponPacketSize> native{}; native[0]=0x18;
+    SW::NetworkPacket packet;
+    Check(SW::ExtendNetworkPacket(native.data(),native.size(),packet),"build complete weapon packet");
+    Check(!memcmp(packet.data()+SW::NativeWeaponPacketSize+36,pattern.data(),pattern.size()),"properties follow stock trailer in weapon order");
+    SW::secretProperties=S::Defaults();
+    SW::ReceiveWeaponNetworkPacket(nullptr,42,42,packet.data(),packet.size(),ReceiveProperties);
+    Check(SW::secretProperties==pattern,"host property packet round trip");
+    auto other=packet;
+    other[SW::NativeWeaponPacketSize+36+2]=2; // Salvation Army Remembered.
+    SW::ReceiveWeaponNetworkPacket(nullptr,43,42,other.data(),other.size(),ReceiveProperties);
+    Check(SW::secretProperties==pattern,"non-host cannot overwrite weapon properties");
+    SW::ReceiveWeaponNetworkPacket(nullptr,42,42,other.data(),other.size(),ReceiveProperties);
+    Check(SW::secretProperties==S::Defaults(),"malformed property packet resets stale values");
+    Check(S::Weapons[6].properties[S::Weapons[6].count-1]==S::LandSinkRate &&
+        S::Minimum(S::LandSinkRate)==0 && S::Maximum(S::LandSinkRate)==255 && S::Default(47,S::LandSinkRate)==64,
+        "Nuclear Bomb land sink rate is its last attribute with the full byte range and native default");
+    Check(S::Maximum(S::Delay)==100 && S::Maximum(S::CrateAmmo)==100 && S::Maximum(S::CrateWeight)==100 &&
+        S::Maximum(S::Retreat)==60 && S::Minimum(S::ExplosionBias)==0,"requested vanilla value limits");
+    puts("PASS: all 70 property bytes, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
 }
 
 static int nativeSelectCalls = 0;
@@ -425,6 +644,73 @@ static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wParam, LPA
     return FALSE;
 }
 
+static void PreviewPanel(HWND panel, const char* path)
+{
+    if (!GetEnvironmentVariableA("FK_SECRET_PREVIEW", nullptr, 0)) return;
+    RECT bounds{}; GetClientRect(panel,&bounds);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=bounds.right;
+    info.bmiHeader.biHeight=bounds.bottom;
+    info.bmiHeader.biPlanes=1; info.bmiHeader.biBitCount=24;
+    info.bmiHeader.biCompression=BI_RGB;
+    const DWORD length=((bounds.right*3+3)&~3)*bounds.bottom;
+    HDC dc=CreateCompatibleDC(nullptr); void* pixels=nullptr;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    Check(bitmap && pixels,"preview bitmap");
+    HGDIOBJ previous=SelectObject(dc,bitmap);
+    FillRect(dc,&bounds,GetSysColorBrush(COLOR_BTNFACE));
+    SendMessageW(panel,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_CHILDREN|PRF_ERASEBKGND);
+    GdiFlush();
+    BITMAPFILEHEADER header{}; header.bfType=0x4D42;
+    header.bfOffBits=sizeof(header)+sizeof(BITMAPINFOHEADER); header.bfSize=header.bfOffBits+length;
+    FILE* file=nullptr; Check(fopen_s(&file,path,"wb")==0 && file,"preview file");
+    fwrite(&header,1,sizeof(header),file); fwrite(&info.bmiHeader,1,sizeof(BITMAPINFOHEADER),file);
+    fwrite(pixels,1,length,file); fclose(file);
+    SelectObject(dc,previous); DeleteObject(bitmap); DeleteDC(dc);
+}
+
+static LRESULT CALLBACK CountScrollPaint(HWND window,UINT message,WPARAM wParam,LPARAM lParam,
+    UINT_PTR,DWORD_PTR reference)
+{
+    if(message==WM_PAINT) ++*reinterpret_cast<unsigned*>(reference);
+    return DefSubclassProc(window,message,wParam,lParam);
+}
+
+static void ScrollTrackingPaintTests(SW::Editor& editor)
+{
+    unsigned paints=0;
+    Check(SetWindowSubclass(editor.content,CountScrollPaint,2,reinterpret_cast<DWORD_PTR>(&paints))!=FALSE,
+        "watch content paint during scrollbar tracking");
+    SW::Scroll(editor,0);
+    const auto properties=SW::secretProperties;
+    const auto stocks=SW::secretStocks;
+    const auto localBounds=[&](HWND window){
+        RECT bounds{}; GetWindowRect(window,&bounds);
+        MapWindowPoints(nullptr,editor.content,reinterpret_cast<POINT*>(&bounds),2); return bounds;
+    };
+    const RECT original=localBounds(editor.propertyControls[SW::Settings::ExplosionBias]);
+    // Simulate the DC retained by the native scrollbar's modal tracking loop.
+    // Do not pump queued paint messages between scroll notifications.
+    HDC tracking=GetWindowDC(editor.panel);
+    Check(tracking!=nullptr,"hold native scrollbar owner DC");
+    for(int i=0;i<12;++i)
+    {
+        const int oldScroll=editor.scroll;
+        const unsigned oldPaints=paints;
+        SendMessageW(editor.panel,WM_VSCROLL,SB_LINEDOWN,0);
+        if(editor.scroll!=oldScroll)
+            Check(paints>oldPaints,"each scroll finishes its content paint before returning, without a message pump");
+        const RECT current=localBounds(editor.propertyControls[SW::Settings::ExplosionBias]);
+        Check(EqualRect(&current,&original),"scrolling moves the single content window without relaying out controls");
+    }
+    ReleaseDC(editor.panel,tracking);
+    RemoveWindowSubclass(editor.content,CountScrollPaint,2);
+    SW::Scroll(editor,0);
+    Check(SW::secretProperties==properties && SW::secretStocks==stocks,"drag paint path preserves weapon settings");
+    puts("PASS: immediate scroll paints with a retained scrollbar DC, stable control layout and buffered content");
+}
+
 static void EditorTests()
 {
     SW::SetLanguage("en");
@@ -474,6 +760,8 @@ static void EditorTests()
             9, 23, 252, 34, page, reinterpret_cast<HMENU>(5001), nullptr, nullptr),
         CreateWindowW(L"STATIC", L"0", WS_CHILD | WS_VISIBLE,
             270, 27, 78, 13, page, reinterpret_cast<HMENU>(5002), nullptr, nullptr) };
+    CreateWindowW(L"STATIC",L"Remembered",WS_CHILD|WS_VISIBLE,41,162,200,13,page,reinterpret_cast<HMENU>(5015),nullptr,nullptr);
+    CreateWindowW(L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX,9,162,14,13,page,reinterpret_cast<HMENU>(5016),nullptr,nullptr);
     *reinterpret_cast<HWND*>(object.data() + 0x1c) = window;
     *reinterpret_cast<HWND*>(object.data() + 0x25c + 0x1c) = list;
     *reinterpret_cast<void**>(object.data() + 0xa4) = pageObject.data();
@@ -495,7 +783,7 @@ static void EditorTests()
     Check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 46, "no duplicate attachment");
     Check(GetWindowLongW(editor->slider, GWL_STYLE) & TBS_TOP, "upward thumb with ticks above");
     const std::array<HWND, 3> generatedStockControls{
-        GetDlgItem(editor->panel, 5000), editor->slider, editor->value };
+        GetDlgItem(editor->content, 5000), editor->slider, editor->value };
     for (size_t i = 0; i < nativeStockControls.size(); ++i)
     {
         RECT nativeBounds{}, generatedBounds{};
@@ -507,6 +795,47 @@ static void EditorTests()
         SendMessageW(editor->slider, TBM_GETRANGEMAX, 0, 0) == 99, "stock slider allows zero through 99");
     SendMessageW(list, LB_SETCURSEL, 38, 0);
     SW::SelectWeapon(object.data(), nullptr);
+    RECT scrollBounds{};
+    GetWindowRect(editor->panel, &scrollBounds);
+    const POINT scrollPoint{scrollBounds.right - GetSystemMetrics(SM_CXVSCROLL) / 2, scrollBounds.top + 40};
+    const LRESULT scrollHit = SendMessageW(editor->panel, WM_NCHITTEST, 0, MAKELPARAM(scrollPoint.x, scrollPoint.y));
+    Check(scrollHit == HTVSCROLL, "scrollbar receives non-client mouse input");
+    Check(!(GetWindowLongPtrW(editor->panel,GWL_EXSTYLE)&WS_EX_COMPOSITED) &&
+        (GetWindowLongPtrW(editor->content,GWL_EXSTYLE)&WS_EX_COMPOSITED),
+        "scrollbar owner is outside the buffered content subtree");
+    auto boundsInPanel=[&](HWND input) {
+        RECT bounds{}; GetWindowRect(input,&bounds);
+        MapWindowPoints(nullptr,editor->panel,reinterpret_cast<POINT*>(&bounds),2); return bounds;
+    };
+    // Independent expected positions for the native fixture's 34px trackbars,
+    // 13px readouts and checkbox. Native layout advances slider rows by 51px
+    // and checkbox rows by 26px, rather than using the old 65px secret spacing.
+    Check(boundsInPanel(editor->propertyLabels[SW::Settings::Delay]).top==56,
+        "slider spacing matches native weapon rows");
+    Check(boundsInPanel(editor->propertyControls[SW::Settings::Remembered]).top==162 &&
+        boundsInPanel(editor->propertyLabels[SW::Settings::Remembered]).left==41 &&
+        boundsInPanel(editor->propertyControls[SW::Settings::Remembered]).left==9 &&
+        boundsInPanel(editor->propertyLabels[SW::Settings::CrateAmmo]).top==184,
+        "Remembered matches native checkbox placement and compact spacing");
+    Check(boundsInPanel(editor->propertyLabels[SW::Settings::BlastPower]).top -
+        boundsInPanel(editor->propertyLabels[SW::Settings::Damage]).top == 51 &&
+        GetNextDlgTabItem(root,editor->propertyControls[SW::Settings::Damage],FALSE)==editor->propertyControls[SW::Settings::BlastPower],
+        "Weapon damage immediately precedes Blast power in visual and keyboard order");
+    const auto lastRow=boundsInPanel(editor->propertyControls[SW::Settings::ExplosionBias]);
+    const auto propertyBytes=SW::secretProperties;
+    SendMessageW(editor->panel,WM_VSCROLL,SB_LINEDOWN,0);
+    Check(editor->scroll>0,"scrollbar down arrow moves the secret panel");
+    SendMessageW(editor->panel,WM_VSCROLL,SB_PAGEDOWN,0);
+    Check(boundsInPanel(editor->propertyControls[SW::Settings::ExplosionBias]).top==lastRow.top-editor->scroll,
+        "scrolling moves off-screen rows along with visible rows");
+    const int savedScroll=editor->scroll;
+    SW::Refresh(*editor);
+    Check(editor->scroll==savedScroll,"refresh preserves scrollbar position");
+    SendMessageW(editor->panel,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),0);
+    Check(editor->scroll<savedScroll,"mouse wheel scrolls secret rows");
+    SendMessageW(editor->panel,WM_VSCROLL,SB_TOP,0);
+    Check(editor->scroll==0 && boundsInPanel(editor->propertyControls[SW::Settings::ExplosionBias]).top==lastRow.top &&
+        SW::secretProperties==propertyBytes,"scrolling restores every row without changing settings");
     for (int stock : { 10, 11, 99 })
     {
         SendMessageW(editor->slider, TBM_SETPOS, TRUE, stock);
@@ -526,6 +855,49 @@ static void EditorTests()
         SW::SelectWeapon(object.data(), nullptr);
         Check(editor->secretIndex == i && SW::GetSelection(listObject.data(), nullptr) == 0,
             "each secret maps safely to last native page");
+        const auto& definition=SW::Settings::Weapons[i];
+        HWND previousProperty=editor->slider;
+        for(size_t field=0;field<definition.count;++field)
+        {
+            const HWND input=editor->propertyControls[definition.properties[field]];
+            Check(GetNextDlgTabItem(editor->panel,previousProperty,FALSE)==input,
+                "serialized property order matches frontend keyboard order");
+            Check(boundsInPanel(input).top>boundsInPanel(previousProperty).top,
+                "serialized property order matches frontend top-to-bottom positions");
+            previousProperty=input;
+        }
+        for (size_t p=0; p<SW::Settings::None; ++p)
+        {
+            bool present=false;
+            for(size_t f=0; f<definition.count; ++f) if(definition.properties[f]==p) present=true;
+            Check(((GetWindowLongW(editor->propertyControls[p],GWL_STYLE)&WS_VISIBLE)!=0)==present,
+                "only applicable weapon controls are visible (including Remembered and Nuclear exclusions)");
+        }
+        for (size_t f=0; f<definition.count; ++f)
+        {
+            const auto property=definition.properties[f];
+            HWND input=editor->propertyControls[property];
+            const int value=property==SW::Settings::Remembered ? 1 : SW::Settings::Width(property)==2 ? 8765 :
+                property==SW::Settings::OverrideFuse ? 27 : property==SW::Settings::LandSinkRate ? 255 : SW::Settings::Minimum(property);
+            if(property==SW::Settings::Remembered)
+            {
+                SendMessageW(input,BM_SETCHECK,BST_CHECKED,0);
+                SendMessageW(editor->panel,WM_COMMAND,MAKEWPARAM(SW::LabelId(property)+1,BN_CLICKED),reinterpret_cast<LPARAM>(input));
+            }
+            else
+            {
+                Check(SendMessageW(input,TBM_GETRANGEMIN,0,0)==SW::Settings::Minimum(property) &&
+                    SendMessageW(input,TBM_GETRANGEMAX,0,0)==SW::Settings::Maximum(property),"property slider range");
+                SendMessageW(input,TBM_SETPOS,TRUE,value);
+                SendMessageW(editor->panel,WM_HSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(input));
+            }
+            Check(SW::Settings::Get(SW::secretProperties,i,property)==value,"property control writes its own byte immediately");
+            SetFocus(input);
+            RECT bounds{},client{};
+            GetWindowRect(input,&bounds); MapWindowPoints(nullptr,editor->panel,reinterpret_cast<POINT*>(&bounds),2);
+            GetClientRect(editor->panel,&client);
+            Check(bounds.top>=0 && bounds.bottom<=client.bottom,"keyboard focus scrolls input into view");
+        }
         SendMessageW(editor->slider, TBM_SETPOS, TRUE, i + 1);
         SendMessageW(editor->panel, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(editor->slider));
         SetFocus(editor->slider);
@@ -536,6 +908,22 @@ static void EditorTests()
         SendMessageW(list, LB_SETCURSEL, 38 + i, 0);
         SW::SelectWeapon(object.data(), nullptr);
         Check(SendMessageW(editor->slider, TBM_GETPOS, 0, 0) == static_cast<LRESULT>(i + 1), "independent stock restored on selection");
+    }
+    if (GetEnvironmentVariableA("FK_SECRET_PREVIEW", nullptr, 0))
+    {
+        SW::secretProperties=SW::Settings::Defaults();
+        SendMessageW(list,LB_SETCURSEL,38,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,0); PreviewPanel(editor->panel,"Release/secret-salvation-top.bmp");
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-salvation-bottom.bmp");
+        SendMessageW(list,LB_SETCURSEL,39,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-air-bottom.bmp");
+        SendMessageW(list,LB_SETCURSEL,42,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-cloned-bottom.bmp");
+        SendMessageW(list,LB_SETCURSEL,45,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-magic-bottom.bmp");
+        SendMessageW(list,LB_SETCURSEL,44,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-nuclear-bottom.bmp");
+        SendMessageW(list,LB_SETCURSEL,45,0); SW::SelectWeapon(object.data(),nullptr);
     }
     const auto stocksBeforeLanguage = SW::secretStocks;
     const LRESULT selectionBeforeLanguage = SendMessageW(list, LB_GETCURSEL, 0, 0);
@@ -598,6 +986,7 @@ static void EditorTests()
     Check((GetWindowLongW(page, GWL_STYLE) & WS_VISIBLE) == 0, "hide native page");
     Check((GetWindowLongW(editor->panel, GWL_STYLE) & WS_VISIBLE) != 0, "show secret panel");
     ShowWindow(root, SW_SHOWNOACTIVATE);
+    ScrollTrackingPaintTests(*editor);
     Check((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
         (GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT),
         "all ancestors of stock slider participate in outer dialog navigation");
@@ -626,6 +1015,64 @@ static void EditorTests()
     SW::SelectWeapon(object.data(), nullptr);
     Check(editor->nativeSelection == 1 && SW::GetSelection(listObject.data(), nullptr) == 1, "switch to different native weapon");
     Check(nativeSelectCalls > 0, "native selection handler remains active");
+    const auto previousResources=SW::resourceModule;
+    const auto previousProperties=SW::secretProperties;
+    const auto previousStocks=SW::secretStocks;
+    const int nativeLabelIds[]{5040,5005,5010,5015,5025,5035,5045,5050,5160,5165,5075,5090,5080,5085,5095,5055,5060,2077};
+    for(const auto& path:nativeResourcePaths)
+    {
+        HMODULE translated=LoadLibraryExA(path.c_str(),nullptr,LOAD_LIBRARY_AS_DATAFILE);
+        Check(translated!=nullptr,"load translated frontend string table");
+        SW::resourceModule=translated;
+        for(size_t i=0;i<SW::Weapons.size();++i)
+        {
+            SendMessageW(list,LB_SETCURSEL,38+i,0); SW::SelectWeapon(object.data(),nullptr);
+            SW::secretStocks[i]=10;
+            SW::Scroll(*editor,INT_MAX);
+            const int scrollBeforeLanguage=editor->scroll;
+            SW::SetLanguage("en"); // Refresh labels after the native resource module changes.
+            Check(editor->scroll==scrollBeforeLanguage && SW::secretProperties==previousProperties,
+                "language refresh preserves scrolling and all seventy property bytes");
+            wchar_t expected[512]{},actual[512]{};
+            LoadStringW(translated,5000,expected,512);
+            GetWindowTextW(GetDlgItem(editor->content,5000),actual,512);
+            Check(wcscmp(actual,expected)==0,"Initial stock uses native Unicode string 5000");
+            LoadStringW(translated,4950,expected,512);
+            GetWindowTextW(editor->value,actual,512);
+            Check(wcscmp(actual,expected)==0,"Unlimited uses native Unicode string 4950");
+            const auto& definition=SW::Settings::Weapons[i];
+            for(size_t f=0;f<definition.count;++f)
+            {
+                const auto property=definition.properties[f];
+                expected[0]=0; LoadStringW(translated,nativeLabelIds[property],expected,512);
+                GetWindowTextW(editor->propertyLabels[property],actual,512);
+                Check(wcscmp(actual,expected)==0,"every secret property uses exactly its vanilla caption string ID");
+                Check(GetDlgCtrlID(editor->propertyControls[property])==nativeLabelIds[property]+1,
+                    "native input IDs preserve existing hint string IDs");
+                if(property==SW::Settings::LandSinkRate || SW::Settings::Width(property)==2)
+                {
+                    HWND readout=editor->propertyValues[property];
+                    GetWindowTextW(readout,actual,512);
+                    SW::PropertyText(property,SW::Settings::Get(SW::secretProperties,i,property),expected);
+                    Check(wcscmp(actual,expected)==0,"translated unit readout matches its current value");
+                    HDC dc=GetDC(readout);
+                    const auto font=reinterpret_cast<HFONT>(SendMessageW(readout,WM_GETFONT,0,0));
+                    const auto previous=font ? SelectObject(dc,font) : nullptr;
+                    SIZE extent{}; GetTextExtentPoint32W(dc,actual,static_cast<int>(wcslen(actual)),&extent);
+                    RECT available{}; GetClientRect(readout,&available);
+                    if(previous) SelectObject(dc,previous); ReleaseDC(readout,dc);
+                    Check(extent.cx<=available.right,"localized Pixels/Seconds suffix fits the readout without clipping");
+                }
+            }
+        }
+        Check(SW::NativeText(0xFFFF).empty(),"missing native strings are not replaced with hardcoded English");
+        SW::resourceModule=previousResources;
+        FreeLibrary(translated);
+    }
+    SW::secretStocks=previousStocks;
+    SW::secretProperties=previousProperties;
+    SW::Refresh(*editor);
+    printf("PASS: native Unicode captions, value strings, hint IDs and refresh across %zu frontend resources\n",nativeResourcePaths.size());
     DestroyWindow(window);
     Check(SW::GetEditor(window) == nullptr, "remove editor context on close");
     Check(SW::editorWindows.empty(), "remove editor from scheme refresh registry on close");
@@ -702,13 +1149,21 @@ int main(int argc, char** argv)
     {
         std::vector<BYTE> image(0x5b8000);
         FN::image = SW::image = image.data();
+        Check(argc>1,"supply a native frontend resource path");
+        SW::resourceModule=LoadLibraryExA(argv[1],nullptr,LOAD_LIBRARY_AS_DATAFILE);
+        Check(SW::resourceModule!=nullptr,"load native frontend captions");
+        for(int i=1;i<argc;++i) nativeResourcePaths.emplace_back(argv[i]);
         LanguageTests();
         SchemeTests();
+        PartialSchemeTests();
+        PropertyTests();
+        for(int i=1;i<argc;++i) PropertyTextTests(argv[i]);
         StockTests();
         NetworkTests();
         EditorTests();
         puts("PASS: scheme round trips, legacy/corrupt schemes, team stock offsets, unlimited, replenishment, editor selection and cleanup");
         if (argc > 1) FrontendHookTests(argv[1]);
+        FreeLibrary(SW::resourceModule);
         return 0;
     }
     catch (const std::exception& error)

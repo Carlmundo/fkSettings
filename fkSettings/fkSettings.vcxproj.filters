@@ -28,6 +28,7 @@
     <ClInclude Include="SecretWeapons.h">
       <Filter>Headers</Filter>
     </ClInclude>
+    <ClInclude Include="SecretWeaponSettings.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendNetwork.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendFocus.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="Credits.h"><Filter>Headers</Filter></ClInclude>

@@ -10,6 +10,7 @@ typedef struct IUnknown IUnknown;
 #include "include/MinHook.h"
 #include "ExtendedOptions.h"
 #include "ExtendedOptionsStrings.h"
+#include "SecretWeapons.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -585,10 +586,9 @@ namespace
     bool SaveSidecar(const std::string& path)
     {
         Extension extension = CurrentExtension();
-        // An unset launch has no active extension signature. Schemes and lobby
-        // packets retain PLUS so they can restore and transmit zero values.
-        if (std::none_of(extension.values.begin(), extension.values.end(), [](unsigned char value) { return value != 0; }))
-            memset(extension.magic, 0, sizeof(extension.magic));
+        // Weapon properties are explicit, including their native defaults.
+        // Keep PLUS even when all twenty-seven game-option bytes are zero.
+        const auto& properties = SecretWeapons::Properties();
         // The original is removed when game.dat opens. Publish only a complete
         // closed file; a failed write cannot leave previous or partial settings.
         const std::string temporary = path + ".tmp";
@@ -596,6 +596,7 @@ namespace
         if (file == INVALID_HANDLE_VALUE) return false;
         DWORD written = 0;
         bool success = ::WriteFile(file, &extension, sizeof(extension), &written, nullptr) && written == sizeof(extension);
+        if (success) success = ::WriteFile(file, properties.data(), static_cast<DWORD>(properties.size()), &written, nullptr) && written == properties.size();
         if (!CloseHandle(file)) success = false;
         if (success) success = MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
         if (!success) DeleteFileA(temporary.c_str());

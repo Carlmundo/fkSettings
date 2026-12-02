@@ -8,6 +8,7 @@ typedef struct IUnknown IUnknown;
 #include <cstring>
 #include <new>
 #include <vector>
+#include <climits>
 #include "include/MinHook.h"
 #include "SecretWeapons.h"
 #include "SecretWeaponsStrings.h"
@@ -17,6 +18,7 @@ typedef struct IUnknown IUnknown;
 
 namespace SecretWeapons
 {
+namespace Settings = SecretWeaponSettings;
 namespace
 {
     constexpr int NativeWeaponCount = 38;
@@ -24,6 +26,7 @@ namespace
     constexpr size_t WeaponRecordSize = 0x8c;
     constexpr size_t NativeSchemePayloadSize = NativeWeaponCount * WeaponRecordSize;
     WeaponStrings strings = MakeWeaponStrings("en");
+    HMODULE resourceModule = GetModuleHandleW(nullptr);
     struct Weapon
     {
         size_t stockOffset;
@@ -48,7 +51,8 @@ namespace
     constexpr uint32_t MaximumStock = 99;
     constexpr wchar_t ContextProperty[] = L"fkSettings.SecretWeapons";
     BYTE* image = nullptr;
-    std::array<uint32_t, SecretWeaponCount> secretStocks{}; // 0..100; 10 is unlimited.
+    std::array<uint32_t, SecretWeaponCount> secretStocks{}; // 0..99; 10 is unlimited.
+    Settings::Bytes secretProperties = Settings::Defaults();
     std::vector<HWND> editorWindows;
 
     bool IsSecretSelection(int index)
@@ -78,9 +82,19 @@ namespace
         void* object;
         HWND window;
         HWND list;
-        HWND panel;
+        HWND panel; // Owns the native scrollbar, outside the composited subtree.
+        HWND content; // Buffered content moves as one window within the viewport.
         HWND slider;
         HWND value;
+        std::array<HWND, Settings::None> propertyLabels{};
+        std::array<HWND, Settings::None> propertyControls{};
+        std::array<HWND, Settings::None> propertyValues{};
+        std::array<RECT, 3> rowRects{};
+        std::array<RECT, 2> checkRects{};
+        int rowHeight = 0;
+        int checkHeight = 0;
+        int scroll = 0;
+        size_t layoutWeapon = SecretWeaponCount;
         int nativeSelection = 0;
         bool secretSelected = false;
         size_t secretIndex = 0;
@@ -130,19 +144,188 @@ namespace
         return static_cast<Editor*>(GetPropW(window, ContextProperty));
     }
 
+    int LabelId(Settings::Property property)
+    {
+        const int ids[] = {5040,5005,5010,5015,5025,5035,5045,5050,5160,5165,5075,5090,5080,5085,5095,5055,5060,2077};
+        return ids[property];
+    }
+
+    std::wstring NativeText(UINT id)
+    {
+        // Match the native string IDs without converting through the system
+        // ANSI code page or replacing intentionally blank translations.
+        const wchar_t* text = nullptr;
+        const int length = LoadStringW(resourceModule, id, reinterpret_cast<LPWSTR>(&text), 0);
+        return length > 0 ? std::wstring(text, length) : std::wstring{};
+    }
+
+    template<size_t N>
+    void PropertyText(Settings::Property property, int value, wchar_t (&text)[N])
+    {
+        if (property == Settings::Retreat && value <= 0)
+        {
+            wcsncpy_s(text, NativeText(value == -1 ? 4951 : 99).c_str(), _TRUNCATE);
+        }
+        else if (property == Settings::HomingDelay || property == Settings::HomingTime)
+        {
+            // Native formatter uses the millisecond remainder with %d.%02d.
+            swprintf_s(text, L"%d.%02d %s", value / 1000, value % 1000,
+                NativeText(value == 1000 ? 192 : 188).c_str());
+        }
+        else if (property == Settings::LandSinkRate)
+        {
+            swprintf_s(text, L"%d %s", value, NativeText(191).c_str());
+        }
+        else if (property == Settings::Damage)
+        {
+            swprintf_s(text, L"%d %s", value, NativeText(value == 1 ? 194 : 190).c_str());
+        }
+        else if (property == Settings::ClusterPower || property == Settings::CrateWeight || property == Settings::BlastPower || property == Settings::ExplosionBias)
+            swprintf_s(text, L"%d %%", value);
+        else if (property == Settings::ClusterAngle)
+            swprintf_s(text, L"%d \x00BA", value); // Native angle suffix (frontend byte 0xBA).
+        else swprintf_s(text, L"%d", value);
+    }
+
+    int UnitReadoutWidth(HWND control, Settings::Property property)
+    {
+        HDC dc = GetDC(control);
+        if (!dc) return 0;
+        const auto font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
+        const auto previous = font ? SelectObject(dc, font) : nullptr;
+        int width = 0;
+        const bool pixels = property == Settings::LandSinkRate;
+        for (int value : {pixels ? 0 : 1000, pixels ? 1 : 9999, pixels ? 255 : 10000})
+        {
+            wchar_t text[256];
+            PropertyText(property, value, text);
+            SIZE extent{};
+            if (GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &extent))
+                width = (std::max)(width, static_cast<int>(extent.cx) + 4);
+        }
+        if (previous) SelectObject(dc, previous);
+        ReleaseDC(control, dc);
+        return width;
+    }
+
+    void Scroll(Editor& editor, int position)
+    {
+        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE};
+        GetScrollInfo(editor.panel, SB_VERT, &info);
+        const int maximum = (std::max)(0, info.nMax - static_cast<int>(info.nPage) + 1);
+        position = (std::max)(0, (std::min)(position, maximum));
+        const int old = editor.scroll;
+        editor.scroll = position;
+        SetScrollPos(editor.panel, SB_VERT, position, TRUE);
+        if (old == position) return;
+        // The scrollbar's modal tracking loop can retain a DC on its owner.
+        // Keep that owner outside the composited subtree, move one content
+        // window, and finish its repaint before returning to native tracking.
+        SetWindowPos(editor.content, nullptr, 0, -position, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        RedrawWindow(editor.content, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+
+    void RefreshProperties(Editor& editor)
+    {
+        // Restore the content origin before changing which rows are present.
+        const int oldScroll = editor.layoutWeapon == editor.secretIndex ? editor.scroll : 0;
+        Scroll(editor, 0);
+        if (editor.layoutWeapon != editor.secretIndex)
+            for (size_t p = 0; p < Settings::None; ++p)
+                for (HWND control : {editor.propertyLabels[p], editor.propertyControls[p], editor.propertyValues[p]})
+                    ShowWindow(control, SW_HIDE);
+        editor.layoutWeapon = editor.secretIndex;
+        const auto& weapon = Settings::Weapons[editor.secretIndex];
+        HWND previous = editor.slider;
+        int rowOffset = editor.rowHeight;
+        int contentBottom = editor.rowRects[1].bottom;
+        RECT client;
+        GetClientRect(editor.panel, &client);
+        // The shared contract defines both the visual order and byte order.
+        for (size_t field = 0; field < weapon.count; ++field)
+        {
+            const auto property = weapon.properties[field];
+            const int value = Settings::Get(secretProperties, editor.secretIndex, property);
+            const HWND label = editor.propertyLabels[property];
+            const HWND control = editor.propertyControls[property];
+            const HWND readout = editor.propertyValues[property];
+            wchar_t text[256]{};
+            SetWindowTextW(label, NativeText(LabelId(property)).c_str());
+            const HWND rows[] = {label, control, readout};
+            const bool unitReadout = property == Settings::HomingDelay || property == Settings::HomingTime || property == Settings::LandSinkRate;
+            const int readoutRight = (std::min)(editor.rowRects[2].right, client.right - 4);
+            const int readoutLeft = unitReadout ? readoutRight - (std::max)(
+                static_cast<int>(editor.rowRects[2].right - editor.rowRects[2].left), UnitReadoutWidth(readout, property)) : 0;
+            for (size_t part = 0; part < 3; ++part)
+            {
+                RECT bounds = editor.rowRects[part];
+                if (unitReadout && part == 1)
+                    bounds.right = readoutLeft - (editor.rowRects[2].left - editor.rowRects[1].right);
+                if (unitReadout && part == 2) { bounds.left = readoutLeft; bounds.right = readoutRight; }
+                if (property == Settings::Remembered && part < 2)
+                {
+                    bounds = editor.checkRects[part];
+                    OffsetRect(&bounds, 0, editor.rowRects[0].top);
+                }
+                OffsetRect(&bounds, 0, rowOffset);
+                MoveWindow(rows[part], bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, TRUE);
+                const bool visible = property != Settings::Remembered || part != 2;
+                ShowWindow(rows[part], visible ? SW_SHOW : SW_HIDE);
+                if (visible) contentBottom = (std::max)(contentBottom, static_cast<int>(bounds.bottom));
+            }
+            SetWindowPos(control, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            previous = control;
+            if (property == Settings::Remembered)
+                SendMessageW(control, BM_SETCHECK, value ? BST_CHECKED : BST_UNCHECKED, 0);
+            else
+            {
+                SendMessageW(control, TBM_SETRANGEMIN, FALSE, Settings::Minimum(property));
+                SendMessageW(control, TBM_SETRANGEMAX, FALSE, Settings::Maximum(property));
+                SendMessageW(control, TBM_SETTICFREQ, Settings::Width(property) == 2 ? 500 : 10, 0);
+                SendMessageW(control, TBM_SETPOS, TRUE, value);
+                PropertyText(property, value, text);
+                SetWindowTextW(readout, text);
+            }
+            rowOffset += property == Settings::Remembered ? 2 * editor.checkHeight : editor.rowHeight;
+        }
+        SetWindowPos(editor.content, nullptr, 0, 0, client.right,
+            (std::max)(static_cast<int>(client.bottom), contentBottom + 16),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
+        info.nMax = contentBottom + 16 - 1; // Native form view's bottom padding.
+        info.nPage = client.bottom;
+        SetScrollInfo(editor.panel, SB_VERT, &info, TRUE);
+        Scroll(editor, oldScroll);
+    }
+
+    LRESULT CALLBACK PropertyFocus(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR reference)
+    {
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(window, PropertyFocus, subclassId);
+        if (message == WM_SETFOCUS)
+        {
+            auto& editor = *reinterpret_cast<Editor*>(reference);
+            RECT bounds, client;
+            GetWindowRect(window, &bounds);
+            MapWindowPoints(nullptr, editor.panel, reinterpret_cast<POINT*>(&bounds), 2);
+            GetClientRect(editor.panel, &client);
+            if (bounds.top < 0) Scroll(editor, editor.scroll + bounds.top - editor.rowHeight / 2);
+            else if (bounds.bottom > client.bottom)
+                Scroll(editor, editor.scroll + bounds.bottom - client.bottom + editor.rowHeight / 2);
+        }
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
     void Refresh(Editor& editor)
     {
         const auto stock = secretStocks[editor.secretIndex];
         SendMessageW(editor.slider, TBM_SETPOS, TRUE, stock);
-        char text[128] = {};
-        if (stock == 10)
-        {
-            if (!LoadStringA(GetModuleHandleW(nullptr), 4950, text, sizeof(text)))
-                strcpy_s(text, "Unlimited");
-        }
-        else
-            sprintf_s(text, "%u", stock);
-        SetWindowTextA(editor.value, text);
+        SetWindowTextW(GetDlgItem(editor.content, 5000), NativeText(5000).c_str());
+        const auto text = stock == 10 ? NativeText(4950) : std::to_wstring(stock);
+        SetWindowTextW(editor.value, text.c_str());
+        RefreshProperties(editor);
     }
 
     void ShowNativePage(Editor& editor, bool show)
@@ -182,6 +365,54 @@ namespace
         UINT_PTR, DWORD_PTR reference)
     {
         auto& editor = *reinterpret_cast<Editor*>(reference);
+        if (message == WM_VSCROLL || message == WM_MOUSEWHEEL)
+        {
+            int position = editor.scroll;
+            if (message == WM_MOUSEWHEEL) position -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * editor.rowHeight;
+            else switch (LOWORD(wParam))
+            {
+            case SB_LINEUP: position -= editor.rowHeight / 2; break;
+            case SB_LINEDOWN: position += editor.rowHeight / 2; break;
+            case SB_PAGEUP: position -= editor.rowHeight * 3; break;
+            case SB_PAGEDOWN: position += editor.rowHeight * 3; break;
+            case SB_TOP: position = 0; break;
+            case SB_BOTTOM: position = INT_MAX; break;
+            case SB_THUMBTRACK: case SB_THUMBPOSITION:
+            {
+                SCROLLINFO info{sizeof(info), SIF_TRACKPOS};
+                position = GetScrollInfo(editor.panel, SB_VERT, &info) ? info.nTrackPos : HIWORD(wParam);
+                break;
+            }
+            }
+            Scroll(editor, position);
+            return 0;
+        }
+        if (message == WM_HSCROLL || (message == WM_COMMAND && HIWORD(wParam) == BN_CLICKED))
+        {
+            for (size_t p = 0; p < Settings::None; ++p)
+                if (reinterpret_cast<HWND>(lParam) == editor.propertyControls[p])
+                {
+                    const auto property = static_cast<Settings::Property>(p);
+                    const auto& weapon = Settings::Weapons[editor.secretIndex];
+                    for (size_t i = 0; i < weapon.count; ++i)
+                        if (weapon.properties[i] == property)
+                        {
+                            const int value = property == Settings::Remembered
+                                ? SendMessageW(editor.propertyControls[p], BM_GETCHECK, 0, 0) == BST_CHECKED
+                                : static_cast<int>(SendMessageW(editor.propertyControls[p], TBM_GETPOS, 0, 0));
+                            if (Settings::Get(secretProperties, editor.secretIndex, property) != value)
+                            {
+                                Settings::Set(secretProperties, editor.secretIndex, property, value);
+                                wchar_t text[128];
+                                PropertyText(property, value, text);
+                                SetWindowTextW(editor.propertyValues[p], text);
+                                MarkUserDefined(editor);
+                            }
+                            break;
+                        }
+                    return 0;
+                }
+        }
         if (message == WM_ERASEBKGND)
         {
             RECT rect;
@@ -264,14 +495,36 @@ namespace
         MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&rect), 2);
         HFONT font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
         HINSTANCE instance = GetModuleHandleW(nullptr);
-        editor->panel = CreateWindowExW(WS_EX_CONTROLPARENT, L"STATIC", L"",
-            WS_CHILD | WS_CLIPCHILDREN, rect.left, rect.top, rect.right - rect.left,
+        // STATIC returns HTTRANSPARENT for its non-client scrollbar too.
+        // Use DefWindowProc so scrollbar hit testing and mouse tracking work.
+        constexpr wchar_t PanelClass[] = L"fkSettings.SecretWeaponPanel";
+        WNDCLASSW panelClass{};
+        if (!GetClassInfoW(instance, PanelClass, &panelClass))
+        {
+            panelClass.lpfnWndProc = DefWindowProcW;
+            panelClass.hInstance = instance;
+            panelClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
+            panelClass.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+            panelClass.lpszClassName = PanelClass;
+            if (!RegisterClassW(&panelClass)) { delete editor; return; }
+        }
+        // Native scrollbar tracking retains a DC on this outer window. Buffer
+        // only the inner content so that DC cannot hold its completed frames.
+        editor->panel = CreateWindowExW(WS_EX_CONTROLPARENT, PanelClass, L"",
+            WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL, rect.left, rect.top, rect.right - rect.left,
             rect.bottom - rect.top, window, nullptr, instance, nullptr);
+        RECT viewport{};
+        if (editor->panel) GetClientRect(editor->panel, &viewport);
+        editor->content = editor->panel ? CreateWindowExW(WS_EX_CONTROLPARENT | WS_EX_COMPOSITED,
+            PanelClass, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0,
+            viewport.right, viewport.bottom, editor->panel, nullptr, instance, nullptr) : nullptr;
         // These fallback rectangles are the native stock row's dialog units.
         // Prefer the live native controls: their page origin and font scaling
         // have already been applied by the frontend's layout code.
         std::array<RECT, 3> stockRects{{ { 7, 0, 129, 8 }, { 7, 12, 169, 34 }, { 175, 14, 225, 22 } }};
         for (auto& stockRect : stockRects) MapDialogRect(window, &stockRect);
+        std::array<RECT, 2> checkRects{};
+        bool foundStock = false, foundCheck = false;
         for (int i = 0; i < NativeWeaponCount; ++i)
         {
             auto page = *reinterpret_cast<void**>(static_cast<BYTE*>(object) + 0xa4 + i * 4);
@@ -279,35 +532,72 @@ namespace
             HWND pageWindow = ObjectWindow(page);
             const std::array<HWND, 3> controls{
                 GetDlgItem(pageWindow, 5000), GetDlgItem(pageWindow, 5001), GetDlgItem(pageWindow, 5002) };
-            if (std::any_of(controls.begin(), controls.end(), [](HWND control) { return !control; })) continue;
-            for (size_t control = 0; control < controls.size(); ++control)
+            if (!foundStock && std::all_of(controls.begin(), controls.end(), [](HWND control) { return control != nullptr; }))
             {
-                GetWindowRect(controls[control], &stockRects[control]);
-                MapWindowPoints(nullptr, editor->panel, reinterpret_cast<POINT*>(&stockRects[control]), 2);
+                for (size_t control = 0; control < controls.size(); ++control)
+                {
+                    GetWindowRect(controls[control], &stockRects[control]);
+                    MapWindowPoints(nullptr, editor->panel, reinterpret_cast<POINT*>(&stockRects[control]), 2);
+                }
+                foundStock = true;
             }
-            break;
+            const HWND checkLabel = GetDlgItem(pageWindow, 5015), check = GetDlgItem(pageWindow, 5016);
+            if (!foundCheck && checkLabel && check)
+            {
+                GetWindowRect(checkLabel, &checkRects[0]); GetWindowRect(check, &checkRects[1]);
+                MapWindowPoints(nullptr, editor->panel, reinterpret_cast<POINT*>(checkRects.data()), 4);
+                const int top = checkRects[1].top;
+                for (auto& bounds : checkRects) OffsetRect(&bounds, 0, 4 - top);
+                foundCheck = true;
+            }
+            if (foundStock && foundCheck) break;
         }
-        auto create = [&](const char* type, const char* text, DWORD style,
+        auto create = [&](const wchar_t* type, const wchar_t* text, DWORD style,
             const RECT& bounds, int id)
         {
-            HWND control = CreateWindowExA(0, type, text,
+            HWND control = CreateWindowExW(0, type, text,
                 WS_CHILD | WS_VISIBLE | style, bounds.left, bounds.top,
-                bounds.right - bounds.left, bounds.bottom - bounds.top, editor->panel,
+                bounds.right - bounds.left, bounds.bottom - bounds.top, editor->content,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
             if (control)
                 SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
             return control;
         };
-        char stockLabel[128] = {};
-        if (!LoadStringA(instance, 5000, stockLabel, sizeof(stockLabel)))
-            strcpy_s(stockLabel, "Initial stock");
-        create("STATIC", stockLabel, 0, stockRects[0], 5000);
-        editor->slider = create(TRACKBAR_CLASSA, "", WS_TABSTOP | TBS_AUTOTICKS | TBS_TOP,
+        create(L"STATIC", L"", 0, stockRects[0], 5000);
+        editor->slider = create(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_AUTOTICKS | TBS_TOP,
             stockRects[1], StockControlId);
-        editor->value = create("STATIC", "", 0, stockRects[2], 5002);
-        if (!editor->panel || !editor->slider || !editor->value ||
+        editor->value = create(L"STATIC", L"", 0, stockRects[2], 5002);
+        editor->rowRects = stockRects;
+        // Native CFormView layout at 0x42FC9F: slider height + readout height
+        // + four pixels; checkbox rows advance by twice the checkbox height.
+        editor->rowHeight = stockRects[1].bottom - stockRects[1].top + stockRects[2].bottom - stockRects[2].top + 4;
+        if (!foundCheck)
+        {
+            const int height = stockRects[0].bottom - stockRects[0].top;
+            checkRects = {{ {stockRects[0].left + 32, 4, stockRects[2].right, 4 + height},
+                {stockRects[1].left, 4, stockRects[1].left + height, 4 + height} }};
+        }
+        editor->checkRects = checkRects;
+        editor->checkHeight = checkRects[1].bottom - checkRects[1].top;
+        bool propertiesCreated = true;
+        for (size_t p = 0; p < Settings::None; ++p)
+        {
+            const auto property = static_cast<Settings::Property>(p);
+            const int id = LabelId(property);
+            editor->propertyLabels[p] = create(L"STATIC", L"", 0, stockRects[0], id);
+            editor->propertyControls[p] = create(property == Settings::Remembered ? L"BUTTON" : TRACKBAR_CLASSW,
+                L"", WS_TABSTOP | (property == Settings::Remembered ? BS_AUTOCHECKBOX : TBS_AUTOTICKS | TBS_TOP), stockRects[1], id + 1);
+            editor->propertyValues[p] = create(L"STATIC", L"", 0, stockRects[2], id + 2);
+            propertiesCreated &= editor->propertyLabels[p] && editor->propertyControls[p] && editor->propertyValues[p];
+            if (editor->propertyControls[p]) propertiesCreated &= SetWindowSubclass(editor->propertyControls[p],
+                PropertyFocus, 1, reinterpret_cast<DWORD_PTR>(editor)) != FALSE;
+        }
+        if (editor->slider) propertiesCreated &= SetWindowSubclass(editor->slider, PropertyFocus, 1,
+            reinterpret_cast<DWORD_PTR>(editor)) != FALSE;
+        if (!editor->panel || !editor->content || !editor->slider || !editor->value || !propertiesCreated ||
             !SetPropW(window, ContextProperty, editor) ||
             !SetWindowSubclass(editor->panel, PanelProc, 1, reinterpret_cast<DWORD_PTR>(editor)) ||
+            !SetWindowSubclass(editor->content, PanelProc, 1, reinterpret_cast<DWORD_PTR>(editor)) ||
             !SetWindowSubclass(window, EditorProc, 1, reinterpret_cast<DWORD_PTR>(editor)))
         {
             RemovePropW(window, ContextProperty);
@@ -399,6 +689,7 @@ namespace
     {
         originalDefault(object);
         secretStocks.fill(0);
+        secretProperties = Settings::Defaults();
         RefreshEditors();
     }
 
@@ -409,24 +700,78 @@ namespace
                 (size == 1 && count == NativeSchemePayloadSize));
     }
 
-    // Little-endian trailer at file offset 0x14e0. Native readers stop before it.
-    struct SchemeExtension
+    // .wep values are grouped by weapon: one stock byte, then its properties.
+    using SchemeValues = std::array<BYTE, SecretWeaponCount + Settings::ByteCount>;
+    size_t SchemeGroupOffset(size_t weapon) { return Settings::Weapons[weapon].offset + weapon; }
+    size_t PropertyGroupSize(size_t weapon)
+    {
+        return (weapon + 1 < Settings::WeaponCount ? Settings::Weapons[weapon + 1].offset : Settings::ByteCount)
+            - Settings::Weapons[weapon].offset;
+    }
+    SchemeValues EncodeSchemeValues(const std::array<uint32_t, SecretWeaponCount>& stocks,
+        const Settings::Bytes& properties)
+    {
+        SchemeValues bytes{};
+        for (size_t i = 0; i < SecretWeaponCount; ++i)
+        {
+            const size_t offset = SchemeGroupOffset(i);
+            bytes[offset] = static_cast<BYTE>(stocks[i]);
+            memcpy(bytes.data() + offset + 1, properties.data() + Settings::Weapons[i].offset, PropertyGroupSize(i));
+        }
+        return bytes;
+    }
+    #pragma pack(push, 1)
+    struct SchemeExtension171
     {
         char magic[4];
         std::array<uint32_t, SecretWeaponCount> stocks;
     };
-    static_assert(sizeof(SchemeExtension) == 36, "SchemeExtension must be 36 bytes");
-
-    bool ValidExtension(const SchemeExtension& extension)
+    struct SchemeExtension
     {
-        return memcmp(extension.magic, "PLUS", 4) == 0 &&
+        char magic[4] = {'P','L','U','S'};
+        SchemeValues values = EncodeSchemeValues({}, Settings::Defaults());
+    };
+    // Lobby packets retain their existing format independently of .wep files.
+    struct NetworkExtension
+    {
+        char magic[4];
+        std::array<uint32_t, SecretWeaponCount> stocks;
+        Settings::Bytes properties = Settings::Defaults();
+    };
+    #pragma pack(pop)
+    static_assert(sizeof(SchemeExtension171) == 36, "1.7.1 is PLUS and eight stock DWORDs");
+    static_assert(sizeof(SchemeExtension) == 82, "Current .wep is PLUS and 78 grouped value bytes");
+    static_assert(sizeof(NetworkExtension) == 106, "Lobby extension preserves its existing wire layout");
+
+    bool ValidNetworkExtension(const NetworkExtension& extension)
+    {
+        return Settings::Valid(extension.properties) && memcmp(extension.magic, "PLUS", 4) == 0 &&
             std::all_of(extension.stocks.begin(), extension.stocks.end(), [](uint32_t stock) { return stock <= MaximumStock; });
+    }
+    void ApplySchemeValues(const SchemeValues& values)
+    {
+        Settings::Bytes properties{};
+        for (size_t i = 0; i < SecretWeaponCount; ++i)
+        {
+            const size_t offset = SchemeGroupOffset(i);
+            if (values[offset] <= MaximumStock) secretStocks[i] = values[offset];
+            memcpy(properties.data() + Settings::Weapons[i].offset, values.data() + offset + 1, PropertyGroupSize(i));
+        }
+        for (const auto& weapon : Settings::Weapons)
+            for (size_t field = 0; field < weapon.count; ++field)
+            {
+                const auto property = weapon.properties[field];
+                const auto offset = Settings::FieldOffset(weapon, field);
+                const int value = Settings::Read(properties, offset, property);
+                if (value >= Settings::Minimum(property) && value <= Settings::Maximum(property))
+                    Settings::Write(secretProperties, offset, property, value);
+            }
     }
 
     constexpr uint32_t WeaponSchemePacketType = 0x18;
     constexpr size_t NativeWeaponPacketSize = 4 + NativeWeaponCount * 0x2a; // 0x640
     using ExtendedWeaponPacket = NetworkPacket;
-    static_assert(sizeof(NetworkPacket) == NativeWeaponPacketSize + sizeof(SchemeExtension), "Weapon packet must preserve its wire size");
+    static_assert(sizeof(NetworkPacket) == NativeWeaponPacketSize + sizeof(NetworkExtension), "Weapon packet must preserve its wire size");
 
     bool IsWeaponPacket(const void* packet, uint32_t length)
     {
@@ -440,9 +785,10 @@ namespace
     {
         if (length != NativeWeaponPacketSize || !IsWeaponPacket(packet, length)) return false;
         memcpy(extended.data(), packet, NativeWeaponPacketSize);
-        SchemeExtension extension = {};
+        NetworkExtension extension = {};
         memcpy(extension.magic, "PLUS", 4);
         extension.stocks = secretStocks;
+        extension.properties = secretProperties;
         memcpy(extended.data() + NativeWeaponPacketSize, &extension, sizeof(extension));
         return true;
     }
@@ -456,11 +802,12 @@ namespace
         if (sender == host)
         {
             secretStocks.fill(0);
+            secretProperties = Settings::Defaults();
             if (payloadLength == std::tuple_size<ExtendedWeaponPacket>::value)
             {
-                SchemeExtension extension;
-                memcpy(&extension, static_cast<const BYTE*>(packet) + NativeWeaponPacketSize, sizeof(extension));
-                if (ValidExtension(extension)) secretStocks = extension.stocks;
+                NetworkExtension extension{};
+                memcpy(&extension, static_cast<const BYTE*>(packet) + NativeWeaponPacketSize, payloadLength - NativeWeaponPacketSize);
+                if (ValidNetworkExtension(extension)) { secretStocks = extension.stocks; secretProperties = extension.properties; }
             }
         }
         receive(object, sender, packet, static_cast<uint32_t>(NativeWeaponPacketSize));
@@ -473,13 +820,32 @@ namespace
         ExtendedOptions::ReadScheme(buffer, size, count, stream, result, originalRead);
         if (IsSchemePayload(buffer, size, count))
         {
-            secretStocks.fill(0); // Legacy, truncated, or unsupported extensions never inherit stock.
+            secretStocks.fill(0); // Missing bytes always start from defaults, never previous scheme state.
+            secretProperties = Settings::Defaults();
             if (result == count)
             {
-                SchemeExtension extension{};
-                if (originalRead(&extension, 1, sizeof(extension), stream) == sizeof(extension) &&
-                    ValidExtension(extension))
-                    secretStocks = extension.stocks;
+                // The native reader consumed its fixed 24-byte header and
+                // 5,320-byte payload. Reading up to the larger current trailer
+                // means a 36-byte result at EOF identifies exact-size 1.7.1.
+                std::array<BYTE, sizeof(SchemeExtension)> bytes{};
+                const size_t length = originalRead(bytes.data(), 1, bytes.size(), stream);
+                if (length >= 4 && !memcmp(bytes.data(), "PLUS", 4))
+                {
+                    if (length == sizeof(SchemeExtension171))
+                    {
+                        SchemeExtension171 legacy{};
+                        memcpy(&legacy, bytes.data(), sizeof(legacy));
+                        for (size_t i = 0; i < secretStocks.size(); ++i)
+                            if (legacy.stocks[i] <= MaximumStock) secretStocks[i] = legacy.stocks[i];
+                    }
+                    else
+                    {
+                        SchemeExtension extension{};
+                        // Preserve default bytes when the compact trailer is short.
+                        memcpy(&extension, bytes.data(), (std::min)(length, sizeof(extension)));
+                        ApplySchemeValues(extension.values);
+                    }
+                }
             }
             RefreshEditors();
         }
@@ -496,7 +862,7 @@ namespace
         {
             SchemeExtension extension = {};
             memcpy(extension.magic, "PLUS", 4);
-            extension.stocks = secretStocks;
+            extension.values = EncodeSchemeValues(secretStocks, secretProperties);
             if (originalWrite(&extension, 1, sizeof(extension), stream) != sizeof(extension))
             {
                 OutputDebugStringA("fkSettings: failed to save secret weapon scheme extension.\n");
@@ -597,6 +963,8 @@ bool Install()
     return InstallInImage(reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr)));
 }
 
+const Settings::Bytes& Properties() { return secretProperties; }
+
 bool ExtendNetworkPacket(const void* packet, uint32_t length, NetworkPacket& extended)
 {
     return ExtendWeaponPacket(packet, length, extended);
@@ -630,6 +998,7 @@ void SetLanguage(const std::string& language)
             }
             SendMessageW(editor->list, LB_SETCURSEL, selection, 0);
             SendMessageW(editor->list, LB_SETTOPINDEX, top, 0);
+            Refresh(*editor);
         }
 }
 }

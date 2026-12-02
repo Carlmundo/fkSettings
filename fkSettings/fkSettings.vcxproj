@@ -172,6 +172,7 @@
     <ClInclude Include="WaterFix.h" />
     <ClInclude Include="WeaponTabOrder.h" />
     <ClInclude Include="SecretWeapons.h" />
+    <ClInclude Include="SecretWeaponSettings.h" />
     <ClInclude Include="FrontendNetwork.h" />
     <ClInclude Include="SecretWeaponsStrings.h" />
     <ClInclude Include="ExtendedOptions.h" />

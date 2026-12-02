@@ -268,12 +268,12 @@ static void LaunchTests()
         Check(sidecar != nullptr, "sidecar exists before launch");
         EO::Extension extension{};
         Check(Read(&extension, 1, sizeof(extension), sidecar) == sizeof(extension), "sidecar format length");
-        const char zeroMagic[4]{};
-        const bool allUnset = index == EO::OptionCount + 1;
-        Check(memcmp(extension.magic, allUnset ? zeroMagic : "PLUS", 4) == 0,
-            "sidecar has PLUS for any enabled option and four zero bytes when all options are unset");
-        Check(allUnset || EO::Valid(extension), "active sidecar values are valid");
-        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF, "sidecar byte order and exact length");
+        Check(memcmp(extension.magic, "PLUS", 4) == 0, "sidecar includes explicit weapon defaults even when game options are unset");
+        Check(EO::Valid(extension), "active sidecar values are valid");
+        SW::Settings::Bytes properties;
+        Check(Read(properties.data(),1,properties.size(),sidecar)==properties.size() && properties==SW::Properties(),
+            "seventy weapon-group bytes immediately follow all twenty-seven existing options");
+        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==101, "sidecar byte order and exact length");
         fclose(sidecar);
         auto native = static_cast<FILE*>(Open(gamePath, "rb"));
         std::vector<BYTE> restored(0xcd4);
@@ -298,7 +298,7 @@ static void LaunchTests()
     Check(GetFileAttributesA("Release/extended-options-launch/extended.dat.tmp") == INVALID_FILE_ATTRIBUTES,
         "failed sidecar leaves no partial file");
     RemoveDirectoryA(sidecarPath);
-    puts("PASS: launch sidecar PLUS/zero headers, independent enabled settings, native game.dat preservation, stream lifetime and write failure");
+    puts("PASS: 101-byte launch sidecar, existing option offsets, native game.dat preservation, stream lifetime and write failure");
 }
 
 static std::vector<BYTE> sent;
@@ -820,7 +820,7 @@ static void EditorTests(const char* path)
         Check(launch != nullptr, "open moved-option sidecar");
         EO::Extension extension{};
         Check(Read(&extension, 1, sizeof(extension), launch) == sizeof(extension) &&
-            EO::Valid(extension) && extension.values == expected && fgetc(launch) == EOF,
+            EO::Valid(extension) && extension.values == expected,
             "moved option keeps its exact launch sidecar byte offset");
         fclose(launch);
 
