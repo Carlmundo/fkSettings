@@ -50,6 +50,7 @@ namespace
     constexpr int StockControlId = 5001;
     constexpr uint32_t MaximumStock = 99;
     constexpr wchar_t ContextProperty[] = L"fkSettings.SecretWeapons";
+    UINT RestorePaintMessage = 0;
     BYTE* image = nullptr;
     std::array<uint32_t, SecretWeaponCount> secretStocks{}; // 0..99; 10 is unlimited.
     Settings::Bytes secretProperties = Settings::Defaults();
@@ -84,6 +85,8 @@ namespace
         HWND list;
         HWND panel; // Owns the native scrollbar, outside the composited subtree.
         HWND content; // Buffered content moves as one window within the viewport.
+        HWND root = nullptr;
+        bool restorePaintPending = false;
         HWND slider;
         HWND value;
         std::array<HWND, Settings::None> propertyLabels{};
@@ -298,6 +301,9 @@ namespace
         info.nPage = client.bottom;
         SetScrollInfo(editor.panel, SB_VERT, &info, TRUE);
         Scroll(editor, oldScroll);
+        // Resizing the content above suppresses redraw even when Scroll is a
+        // no-op. Complete the layout with an invalidation in that case too.
+        RedrawWindow(editor.panel, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     LRESULT CALLBACK PropertyFocus(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
@@ -445,10 +451,53 @@ namespace
         return DefSubclassProc(window, message, wParam, lParam);
     }
 
+    void QueueRestorePaint(Editor& editor)
+    {
+        if (editor.secretSelected && !editor.restorePaintPending && RestorePaintMessage)
+            editor.restorePaintPending = PostMessageW(editor.window, RestorePaintMessage, 0, 0) != FALSE;
+    }
+
+    LRESULT CALLBACK RootProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR reference)
+    {
+        auto& editor = *reinterpret_cast<Editor*>(reference);
+        if (message == WM_NCDESTROY)
+        {
+            RemoveWindowSubclass(window, RootProc, subclassId);
+            editor.root = nullptr;
+        }
+        // Post the repaint so native activation/focus and background drawing
+        // finish first. Child windows do not receive WM_ACTIVATEAPP themselves.
+        if ((message == WM_ACTIVATEAPP && wParam) ||
+            (message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE) ||
+            (message == WM_SIZE && wParam != SIZE_MINIMIZED) || message == WM_DISPLAYCHANGE)
+            QueueRestorePaint(editor);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
     LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
         UINT_PTR subclassId, DWORD_PTR reference)
     {
         auto editor = reinterpret_cast<Editor*>(reference);
+        if (RestorePaintMessage && message == RestorePaintMessage)
+        {
+            editor->restorePaintPending = false;
+            if (editor->secretSelected && IsWindowVisible(window) && !IsIconic(editor->root))
+            {
+                // Drain any pending native ancestor paints before replacing
+                // our frame; WM_PAINT otherwise runs after posted messages.
+                if (editor->root) RedrawWindow(editor->root, nullptr, nullptr, RDW_ALLCHILDREN | RDW_UPDATENOW);
+                ShowNativePage(*editor, false);
+                // Reapply the same layout/visibility as selecting this weapon,
+                // preserving its scroll offset and existing backing values.
+                Refresh(*editor);
+                // Rebuild the entire visible subtree, not just a focused slider
+                // or an exposed strip of the old composited backing image.
+                RedrawWindow(editor->panel, nullptr, nullptr,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            }
+            return 0;
+        }
         if (message == WM_CTLCOLORSTATIC && reinterpret_cast<HWND>(lParam) == editor->panel)
         {
             SetBkColor(reinterpret_cast<HDC>(wParam), GetSysColor(COLOR_BTNFACE));
@@ -456,6 +505,8 @@ namespace
         }
         if (message == WM_NCDESTROY)
         {
+            if (editor->root)
+                RemoveWindowSubclass(editor->root, RootProc, reinterpret_cast<UINT_PTR>(editor));
             RemovePropW(window, ContextProperty);
             editorWindows.erase(std::remove(editorWindows.begin(), editorWindows.end(), window), editorWindows.end());
             RemoveWindowSubclass(window, EditorProc, subclassId);
@@ -465,6 +516,8 @@ namespace
             return result;
         }
         const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+        if (message == WM_SHOWWINDOW && wParam && GetEditor(window) == editor)
+            QueueRestorePaint(*editor);
         // Scheme changes/defaults can run from nested messages. Read current state.
         if (message == WM_COMMAND && GetEditor(window) == editor)
         {
@@ -483,6 +536,10 @@ namespace
         // The native object has exactly 38 page pointers. Never enlarge that array.
         if (!list || !frame || GetEditor(window) || SendMessageW(list, LB_GETCOUNT, 0, 0) != NativeWeaponCount)
             return;
+        // Register after loading, rather than calling User32 in DLL startup.
+        if (!RestorePaintMessage)
+            RestorePaintMessage = RegisterWindowMessageW(L"fkSettings.SecretWeapons.RestorePaint");
+        if (!RestorePaintMessage) return;
         Editor* editor = new (std::nothrow) Editor();
         if (!editor)
             return;
@@ -629,6 +686,9 @@ namespace
             return;
         }
         editorWindows.push_back(window);
+        editor->root = GetAncestor(window, GA_ROOT);
+        if (!SetWindowSubclass(editor->root, RootProc, reinterpret_cast<UINT_PTR>(editor),
+            reinterpret_cast<DWORD_PTR>(editor))) editor->root = nullptr;
     }
 
     BOOL __fastcall InitEditor(void* object, void*)
@@ -648,6 +708,43 @@ namespace
             return editor->nativeSelection;
         return originalSelection(listObject);
     }
+
+    class SelectionPaint
+    {
+        HWND window;
+        HDC dc = nullptr;
+        bool added = false;
+
+    public:
+        explicit SelectionPaint(HWND target) : window(target)
+        {
+            if (!IsWindowVisible(window) ||
+                (GetClassLongPtrW(window, GCL_STYLE) & (CS_OWNDC | CS_CLASSDC | CS_PARENTDC))) return;
+            const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+            if (style & WS_EX_COMPOSITED) return;
+            SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_COMPOSITED);
+            added = (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_COMPOSITED) != 0;
+            // Hold this buffer while the native handler creates, lays out and
+            // destroys pages. Its synchronous intermediate paints stay inside
+            // the same frame until the completed page has been painted below.
+            if (added) dc = GetDC(window);
+        }
+
+        ~SelectionPaint()
+        {
+            if (!added) return;
+            if (IsWindow(window)) RedrawWindow(window, nullptr, nullptr,
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            if (dc) ReleaseDC(window, dc);
+            // Buffer only the selection change. Leaving this on would include
+            // the native page's scrollbar and delay later thumb tracking.
+            if (IsWindow(window)) SetWindowLongPtrW(window, GWL_EXSTYLE,
+                GetWindowLongPtrW(window, GWL_EXSTYLE) & ~WS_EX_COMPOSITED);
+        }
+
+        SelectionPaint(const SelectionPaint&) = delete;
+        SelectionPaint& operator=(const SelectionPaint&) = delete;
+    };
 
     void __fastcall SelectWeapon(void* object, void*)
     {
@@ -672,6 +769,7 @@ namespace
             ShowWindow(editor->panel, SW_SHOW);
             return;
         }
+        SelectionPaint paint(editor->window);
         if (editor->secretSelected)
         {
             editor->secretSelected = false;

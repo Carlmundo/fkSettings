@@ -711,6 +711,156 @@ static void ScrollTrackingPaintTests(SW::Editor& editor)
     puts("PASS: immediate scroll paints with a retained scrollbar DC, stable control layout and buffered content");
 }
 
+static void RestorePaintTests(SW::Editor& editor)
+{
+    unsigned paints=0;
+    Check(SetWindowSubclass(editor.content,CountScrollPaint,2,reinterpret_cast<DWORD_PTR>(&paints))!=FALSE,
+        "watch content repaint after activation");
+    const auto stocks=SW::secretStocks;
+    const auto properties=SW::secretProperties;
+    const HWND root=GetAncestor(editor.window,GA_ROOT);
+    const UINT restoreMessage=RegisterWindowMessageW(L"fkSettings.SecretWeapons.RestorePaint");
+    const auto dispatchRestore=[&]() {
+        MSG message{};
+        Check(PeekMessageW(&message,editor.window,restoreMessage,restoreMessage,PM_REMOVE)!=FALSE,
+            "activation schedules repaint after native background/focus handling");
+        DispatchMessageW(&message);
+        Check(!PeekMessageW(&message,editor.window,restoreMessage,restoreMessage,PM_REMOVE),
+            "activation messages coalesce into one repaint");
+    };
+    for(size_t weapon=0;weapon<SW::Weapons.size();++weapon)
+    {
+        SendMessageW(editor.list,LB_SETCURSEL,38+weapon,0);
+        SW::SelectWeapon(editor.object,nullptr);
+        for(int position : {0,INT_MAX})
+        {
+            SW::Scroll(editor,position);
+            RedrawWindow(editor.panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+            const int scroll=editor.scroll;
+            RECT before{}; GetWindowRect(editor.content,&before);
+            // Simulate the old frame being overwritten while inactive. There
+            // is deliberately no pending erase/paint region to rescue it.
+            HDC dc=GetDC(editor.content);
+            Check(dc!=nullptr,"obtain content DC for lost-frame regression");
+            RECT client{}; GetClientRect(editor.panel,&client);
+            const POINT sample{client.right-6,scroll+6};
+            Check(SetPixel(dc,sample.x,sample.y,RGB(13,57,91))!=CLR_INVALID,"overwrite a visible background pixel");
+            ReleaseDC(editor.content,dc);
+            const unsigned previous=paints;
+            SendMessageW(root,WM_ACTIVATEAPP,FALSE,0);
+            SendMessageW(root,WM_ACTIVATEAPP,TRUE,0);
+            SendMessageW(root,WM_ACTIVATE,WA_ACTIVE,0);
+            dispatchRestore();
+            Check(paints>previous,"restoring an inactive window paints the whole secret content");
+            dc=GetDC(editor.content);
+            const COLORREF pixel=GetPixel(dc,sample.x,sample.y);
+            ReleaseDC(editor.content,dc);
+            Check(pixel==GetSysColor(COLOR_BTNFACE),"restoration replaces stale background pixels with the panel background");
+            RECT after{}; GetWindowRect(editor.content,&after);
+            Check(editor.scroll==scroll && EqualRect(&before,&after) && editor.secretIndex==weapon,
+                "activation repaint preserves the selected weapon, scroll and control geometry");
+        }
+    }
+    Check(SW::secretStocks==stocks && SW::secretProperties==properties,"activation repaint preserves every weapon setting");
+    SendMessageW(editor.list,LB_SETCURSEL,38,0); SW::SelectWeapon(editor.object,nullptr);
+    SW::Scroll(editor,0);
+    ValidateRect(editor.content,nullptr);
+    SW::Refresh(editor);
+    Check(GetUpdateRect(editor.content,nullptr,FALSE),"zero-scroll layout refresh invalidates content after its no-redraw resize");
+    for(int cycle=0;cycle<5;++cycle)
+    {
+        ShowWindow(root,SW_MINIMIZE);
+        Check(IsIconic(root),"minimize the actual Windows dialog");
+        ShowWindow(root,SW_RESTORE);
+        Check(!IsIconic(root),"restore the actual Windows dialog");
+        const unsigned previous=paints;
+        dispatchRestore();
+        Check(paints>previous && IsWindowVisible(editor.content),"real minimize/restore repaints visible secret controls");
+    }
+    SendMessageW(root,WM_SIZE,SIZE_RESTORED,0); dispatchRestore();
+    SendMessageW(root,WM_DISPLAYCHANGE,32,0); dispatchRestore();
+    SendMessageW(root,WM_ACTIVATEAPP,TRUE,0);
+    SendMessageW(editor.list,LB_SETCURSEL,0,0); SW::SelectWeapon(editor.object,nullptr);
+    dispatchRestore();
+    Check(!(GetWindowLongPtrW(editor.panel,GWL_STYLE)&WS_VISIBLE),
+        "a queued secret repaint does not reveal the panel after switching to a native weapon");
+    SendMessageW(editor.list,LB_SETCURSEL,38,0); SW::SelectWeapon(editor.object,nullptr);
+    ShowWindow(editor.window,SW_HIDE);
+    SendMessageW(root,WM_ACTIVATEAPP,TRUE,0); dispatchRestore();
+    Check(!IsWindowVisible(editor.window),"activation does not reveal a hidden weapon editor");
+    ShowWindow(editor.window,SW_SHOW); dispatchRestore();
+    RemoveWindowSubclass(editor.content,CountScrollPaint,2);
+    puts("PASS: all eight secret panels repaint lost pixels after activation, restore and display changes without altering values or scrolling");
+}
+
+static HWND swappingPage=nullptr;
+static std::array<BYTE,0x30> swappingPageObject{};
+static void __fastcall SwapNativePage(void* object,void*)
+{
+    const HWND window=SW::ObjectWindow(object);
+    Check(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_COMPOSITED,
+        "native creation and intermediate paints run inside a composited selection frame");
+    const int index=static_cast<int>(SendMessageW(GetDlgItem(window,2014),LB_GETCURSEL,0,0));
+    HWND next=CreateDialogParamW(SW::resourceModule,MAKEINTRESOURCEW(4900+index),window,DialogProc,0);
+    Check(next!=nullptr && GetDlgItem(next,5001)!=nullptr,"create actual vanilla weapon page with its stock slider");
+    RECT bounds{}; GetWindowRect(GetDlgItem(window,1004),&bounds);
+    MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&bounds),2);
+    MoveWindow(next,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,TRUE);
+    // The real handler constructs the replacement before destroying its old
+    // page. Force an intermediate paint too, to exercise synchronous drawing.
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    if(swappingPage) DestroyWindow(swappingPage);
+    auto slots=reinterpret_cast<void**>(static_cast<BYTE*>(object)+0xa4);
+    const int previous=*reinterpret_cast<int*>(static_cast<BYTE*>(object)+0x9c);
+    slots[previous]=nullptr;
+    swappingPage=next;
+    *reinterpret_cast<HWND*>(swappingPageObject.data()+0x1c)=next;
+    slots[index]=swappingPageObject.data();
+    ShowWindow(next,SW_SHOW);
+    *reinterpret_cast<int*>(static_cast<BYTE*>(object)+0x9c)=index;
+}
+
+static void NativeSelectionPaintTests(SW::Editor& editor)
+{
+    const auto original=SW::originalSelect;
+    const auto stocks=SW::secretStocks;
+    const auto properties=SW::secretProperties;
+    const LONG_PTR style=GetWindowLongPtrW(editor.window,GWL_EXSTYLE);
+    const int nativeSelection=editor.nativeSelection;
+    const int pageIndex=*reinterpret_cast<int*>(static_cast<BYTE*>(editor.object)+0x9c);
+    auto slots=reinterpret_cast<void**>(static_cast<BYTE*>(editor.object)+0xa4);
+    std::array<void*,38> pages{}; std::copy_n(slots,38,pages.begin());
+    unsigned paints=0;
+    Check(SetWindowSubclass(editor.window,CountScrollPaint,3,reinterpret_cast<DWORD_PTR>(&paints)),
+        "watch native editor paints during selection");
+    SW::originalSelect=reinterpret_cast<SW::Select>(SwapNativePage);
+    SetFocus(editor.list);
+    for(int index=0;index<38;++index)
+    {
+        SendMessageW(editor.list,LB_SETCURSEL,index,0);
+        const unsigned before=paints;
+        SW::SelectWeapon(editor.object,nullptr);
+        Check(paints>=before+2,"selection completes a final editor paint after intermediate native drawing");
+        Check(GetWindowLongPtrW(editor.window,GWL_EXSTYLE)==style &&
+            !(GetWindowLongPtrW(swappingPage,GWL_EXSTYLE)&WS_EX_COMPOSITED),
+            "selection restores editor styles and leaves the native scrollbar outside compositing");
+        Check(IsWindowVisible(swappingPage) && !GetUpdateRect(swappingPage,nullptr,FALSE) &&
+            !GetUpdateRect(editor.window,nullptr,FALSE),"the completed native page is visible and fully painted before selection returns");
+        Check(GetFocus()==editor.list && editor.nativeSelection==index && !editor.secretSelected,
+            "buffering preserves weapon-list focus and native selection");
+    }
+    DestroyWindow(swappingPage); swappingPage=nullptr;
+    std::copy(pages.begin(),pages.end(),slots);
+    *reinterpret_cast<int*>(static_cast<BYTE*>(editor.object)+0x9c)=pageIndex;
+    editor.nativeSelection=nativeSelection;
+    SW::originalSelect=original;
+    SendMessageW(editor.list,LB_SETCURSEL,38,0); SW::SelectWeapon(editor.object,nullptr);
+    RemoveWindowSubclass(editor.window,CountScrollPaint,3);
+    Check(SW::secretStocks==stocks && SW::secretProperties==properties,
+        "all vanilla page swaps and the return to secrets preserve settings");
+    puts("PASS: buffered swaps of all 38 native dialog resources, synchronous final paint, restored styles, focus and secret transitions");
+}
+
 static void EditorTests()
 {
     SW::SetLanguage("en");
@@ -987,6 +1137,8 @@ static void EditorTests()
     Check((GetWindowLongW(editor->panel, GWL_STYLE) & WS_VISIBLE) != 0, "show secret panel");
     ShowWindow(root, SW_SHOWNOACTIVATE);
     ScrollTrackingPaintTests(*editor);
+    RestorePaintTests(*editor);
+    NativeSelectionPaintTests(*editor);
     Check((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
         (GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT),
         "all ancestors of stock slider participate in outer dialog navigation");
@@ -1073,7 +1225,10 @@ static void EditorTests()
     SW::secretProperties=previousProperties;
     SW::Refresh(*editor);
     printf("PASS: native Unicode captions, value strings, hint IDs and refresh across %zu frontend resources\n",nativeResourcePaths.size());
+    const auto editorSubclassId=reinterpret_cast<UINT_PTR>(editor);
     DestroyWindow(window);
+    DWORD_PTR rootReference=0;
+    Check(!GetWindowSubclass(root,SW::RootProc,editorSubclassId,&rootReference),"detach activation observer when editor closes");
     Check(SW::GetEditor(window) == nullptr, "remove editor context on close");
     Check(SW::editorWindows.empty(), "remove editor from scheme refresh registry on close");
     Check(!(GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT),
