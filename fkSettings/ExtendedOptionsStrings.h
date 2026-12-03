@@ -116,8 +116,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Po ukončení svého tahu červi, kteří jsou na ninja laně, zůstanou k němu přivázaní a ti, kteří jsou na bungee lanu, také.";
             strings.strRapidPlay = L"Rychlá hra";
             strings.hintRapidPlay = L"\nOdstraní mnoho průtahů a přestávek pro zrychlení hry.";
-            strings.strFortMode = L"Režim pevností";
-            strings.hintFortMode = L"\n2 týmy nebo aliance jsou odděleny na opačných stranách.";
+            strings.strFortMode = L"Mód pevností";
+            strings.hintFortMode = L"\n2 týmy či aliance jsou oddělené na opačných stranách.";
             strings.strIndestructibleTerrain = L"Nezničitelný terén";
             strings.hintIndestructibleTerrain = L"Aktivuje nezničitelný terén.\n\nPoznámka: Pečlivě zvaž, na jaké mapě tento cheat použiješ!";
             strings.strInvisibleTerrain = L"Neviditelný terén";
