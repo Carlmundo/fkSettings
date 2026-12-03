@@ -102,12 +102,12 @@ static void LanguageTests(const char* path)
         { "zh-Hans", L"\u6c34\u4e2d\u7ef5\u7f8a", L"\u7fa4\u53d1\u6b66\u5668", L"\u6269\u5c55\u9009\u9879", true },
     };
     const std::pair<const char*, const wchar_t*> fortTranslations[] = {
-        { "cs", L"Re\u017eim pevnost\u00ed" }, { "de", L"Festungsmodus" }, { "en", L"Fort Mode" },
-        { "es", L"Modo fortaleza" }, { "es-419", L"Modo fortaleza" }, { "fr", L"Mode forteresse" },
+        { "cs", L"Re\u017eim pevnost\u00ed" }, { "de", L"Fort Modus" }, { "en", L"Fort Mode" },
+        { "es", L"Modo Fortines" }, { "es-419", L"Modo Fortines" }, { "fr", L"Mode forteresse" },
         { "is", L"Virkjahamur" }, { "it", L"Modalit\u00e0 fortezza" }, { "nl", L"Fortmodus" },
         { "pl", L"Tryb Fortyfikacji" }, { "pt", L"Modo Fortaleza" }, { "pt-br", L"Modo Fortaleza" },
-        { "ru", L"\u0420\u0435\u0436\u0438\u043c \u0444\u043e\u0440\u0442\u043e\u0432" },
-        { "sv", L"Fortl\u00e4ge" }, { "zh-Hans", L"\u5821\u5792\u6a21\u5f0f" },
+        { "ru", L"\u0420\u0435\u0436\u0438\u043c \u00ab\u0417\u0430\u043c\u043e\u043a\u00bb" },
+        { "sv", L"Fortl\u00e4ge" }, { "zh-Hans", L"\u8981\u585e\u6a21\u5f0f" },
     };
     for (const char* language : { "cs", "de", "en", "es", "es-419", "fr", "is", "it", "nl", "pl", "pt", "pt-br",
         "ru", "sv", "zh-Hans", "de\r\n", "\xEF\xBB\xBF" "zh-Hans\r\n" })

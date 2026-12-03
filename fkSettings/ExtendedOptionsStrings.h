@@ -158,7 +158,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Niedrige Schwer";
             strings.strPersistentRope = L"Fledermaus-Seil";
             strings.strRapidPlay = L"Schnelles Spiel";
-            strings.strFortMode = L"Festungsmodus";
+            strings.strFortMode = L"Fort Modus";
             strings.hintFortMode = L"\n2 Teams oder Allianzen werden auf gegenüberliegenden Seiten voneinander getrennt.";
             strings.strIndestructibleTerrain = L"Unzerstörbares Land";
             strings.strInvisibleTerrain = L"Unsichtbares Land";
@@ -243,7 +243,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Baja gravedad";
             strings.strPersistentRope = L"Cuerda y puenting siguen enganchados";
             strings.strRapidPlay = L"Juego rápido";
-            strings.strFortMode = L"Modo fortaleza";
+            strings.strFortMode = L"Modo Fortines";
             strings.hintFortMode = L"\n2 equipos o alianzas quedan separados en lados opuestos.";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
@@ -273,7 +273,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Gravedad baja";
             strings.strPersistentRope = L"Cuerda y bungee siguen sujetos";
             strings.strRapidPlay = L"Juego rápido";
-            strings.strFortMode = L"Modo fortaleza";
+            strings.strFortMode = L"Modo Fortines";
             strings.hintFortMode = L"\n2 equipos o alianzas quedan separados en lados opuestos.";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
@@ -609,7 +609,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Низк. гравит";
             strings.strPersistentRope = L"Верёвка и банджи остаются закреплёнными";
             strings.strRapidPlay = L"Быстрая игра";
-            strings.strFortMode = L"Режим фортов";
+            strings.strFortMode = L"Режим «Замок»";
             strings.hintFortMode = L"\n2 команды или альянса разделены и размещены на противоположных сторонах.";
             strings.strIndestructibleTerrain = L"Неразрушимый ландшафт";
             strings.strInvisibleTerrain = L"Невидимый ландшафт";
@@ -681,7 +681,7 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"回合结束后，使用忍者绳索的虫虫仍会保持悬挂，使用蹦极绳的虫虫也会保持原状。";
             strings.strRapidPlay = L"快速游戏";
             strings.hintRapidPlay = L"减少延迟和停顿时间，加快游戏节奏。";
-            strings.strFortMode = L"堡垒模式";
+            strings.strFortMode = L"要塞模式";
             strings.hintFortMode = L"两支队伍或两个联盟被分隔在相对的两侧。";
             strings.strIndestructibleTerrain = L"地形不可被破坏";
             strings.hintIndestructibleTerrain = L"地形无法被破坏。注意：该功能显著影响游戏策略，请谨慎选择地形！";
