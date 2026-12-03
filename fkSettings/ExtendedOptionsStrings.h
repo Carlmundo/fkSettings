@@ -117,7 +117,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"Rychlá hra";
             strings.hintRapidPlay = L"\nOdstraní mnoho průtahů a přestávek pro zrychlení hry.";
             strings.strFortMode = L"Režim pevností";
-            strings.hintFortMode = L"\nZapne režim pevností.";
+            strings.hintFortMode = L"\n2 týmy nebo aliance jsou odděleny na opačných stranách.";
             strings.strIndestructibleTerrain = L"Nezničitelný terén";
             strings.hintIndestructibleTerrain = L"Aktivuje nezničitelný terén.\n\nPoznámka: Pečlivě zvaž, na jaké mapě tento cheat použiješ!";
             strings.strInvisibleTerrain = L"Neviditelný terén";
@@ -159,6 +159,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Fledermaus-Seil";
             strings.strRapidPlay = L"Schnelles Spiel";
             strings.strFortMode = L"Festungsmodus";
+            strings.hintFortMode = L"\n2 Teams oder Allianzen werden auf gegenüberliegenden Seiten voneinander getrennt.";
             strings.strIndestructibleTerrain = L"Unzerstörbares Land";
             strings.strInvisibleTerrain = L"Unsichtbares Land";
             strings.strFastCrates = L"Schnelle Kisten";
@@ -201,7 +202,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"Rapid Play";
             strings.hintRapidPlay = L"\nRemoves lots of delays and pauses to speed up the game.";
             strings.strFortMode = L"Fort Mode";
-            strings.hintFortMode = L"\nEnables Fort Mode.";
+            strings.hintFortMode = L"\n2 teams or alliances are separated on opposite sides.";
             strings.strIndestructibleTerrain = L"Indestructible Terrain";
             strings.hintIndestructibleTerrain = L"Enables indestructible land.\n\nNote: Be careful which terrain you elect to play on!";
             strings.strInvisibleTerrain = L"Invisible Terrain";
@@ -243,6 +244,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Cuerda y puenting siguen enganchados";
             strings.strRapidPlay = L"Juego rápido";
             strings.strFortMode = L"Modo fortaleza";
+            strings.hintFortMode = L"\n2 equipos o alianzas quedan separados en lados opuestos.";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
             strings.strFastCrates = L"Cajas rápidas";
@@ -272,6 +274,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Cuerda y bungee siguen sujetos";
             strings.strRapidPlay = L"Juego rápido";
             strings.strFortMode = L"Modo fortaleza";
+            strings.hintFortMode = L"\n2 equipos o alianzas quedan separados en lados opuestos.";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
             strings.strFastCrates = L"Cajas rápidas";
@@ -301,6 +304,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Corde et élastique restent attachés";
             strings.strRapidPlay = L"Partie rapide";
             strings.strFortMode = L"Mode forteresse";
+            strings.hintFortMode = L"\n2 équipes ou alliances sont séparées sur des côtés opposés.";
             strings.strIndestructibleTerrain = L"Terrain indestructible";
             strings.strInvisibleTerrain = L"Terrain invisible";
             strings.strFastCrates = L"Caisses rapides";
@@ -342,7 +346,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"Hraðspilun";
             strings.hintRapidPlay = L"\nFjarlægir margar tafir og pásur til að flýta leiknum.";
             strings.strFortMode = L"Virkjahamur";
-            strings.hintFortMode = L"\nVirkjar virkjaham.";
+            strings.hintFortMode = L"\n2 lið eða bandalög eru aðskilin á gagnstæðum hliðum.";
             strings.strIndestructibleTerrain = L"Óeyðileggjandi landslag";
             strings.hintIndestructibleTerrain = L"Virkjar óeyðileggjandi landslag. Athugið: Farðu varlega þegar þú velur landslag til að spila á!";
             strings.strInvisibleTerrain = L"Ósýnilegt landslag";
@@ -384,6 +388,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Corda persistente";
             strings.strRapidPlay = L"Gioco rapido";
             strings.strFortMode = L"Modalità fortezza";
+            strings.hintFortMode = L"\n2 squadre o alleanze sono separate su lati opposti.";
             strings.strIndestructibleTerrain = L"Terreno indistruttibile";
             strings.strInvisibleTerrain = L"Terreno invisibile";
             strings.strFastCrates = L"Casse veloci";
@@ -413,6 +418,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Touw en bungee blijven vastzitten";
             strings.strRapidPlay = L"Snel spelen";
             strings.strFortMode = L"Fortmodus";
+            strings.hintFortMode = L"\n2 teams of allianties worden aan tegenovergestelde kanten van elkaar gescheiden.";
             strings.strIndestructibleTerrain = L"Onverwoestbaar terrein";
             strings.strInvisibleTerrain = L"Onzichtbaar terrein";
             strings.strFastCrates = L"Snelle kratten";
@@ -453,8 +459,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Po ukończeniu tury, robaki wiszące na Ninja Linie lub Bungee pozostaną na nich zawieszeni.";
             strings.strRapidPlay = L"Szybka Rozgrywka";
             strings.hintRapidPlay = L"\nUsuwa wiele opóźnień oraz przerw, aby przyspieszyć rozgrywkę.";
-            strings.strFortMode = L"Tryb fortów";
-            strings.hintFortMode = L"\nWłącza tryb fortów.";
+            strings.strFortMode = L"Tryb Fortyfikacji";
+            strings.hintFortMode = L"\nWymaga 2 drużyn lub sojuszy. Umieszcza rywali na osobnych stronach.";
             strings.strIndestructibleTerrain = L"Niezniszczalny Teren";
             strings.hintIndestructibleTerrain = L"Ustawia niezniszczalny teren.\n\nUwaga: Pamiętaj, aby wybrać odpowiednią planszę!";
             strings.strInvisibleTerrain = L"Niewidzialna Plansza";
@@ -508,7 +514,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
             strings.strFortMode = L"Modo Fortaleza";
-            strings.hintFortMode = L"\nAtiva o Modo Fortaleza.";
+            strings.hintFortMode = L"\n2 equipas ou alianças são separadas em lados opostos.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tem cuidado ao escolher o terreno onde vais jogar!";
             strings.strInvisibleTerrain = L"Terreno Invisível";
@@ -562,7 +568,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
             strings.strFortMode = L"Modo Fortaleza";
-            strings.hintFortMode = L"\nAtiva o Modo Fortaleza.";
+            strings.hintFortMode = L"\n2 equipes ou alianças são separadas em lados opostos.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tenha cuidado ao escolher o terreno onde você vai jogar!";
             strings.strInvisibleTerrain = L"Terreno Invisível";
@@ -604,6 +610,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Верёвка и банджи остаются закреплёнными";
             strings.strRapidPlay = L"Быстрая игра";
             strings.strFortMode = L"Режим фортов";
+            strings.hintFortMode = L"\n2 команды или альянса разделены и размещены на противоположных сторонах.";
             strings.strIndestructibleTerrain = L"Неразрушимый ландшафт";
             strings.strInvisibleTerrain = L"Невидимый ландшафт";
             strings.strFastCrates = L"Быстрые ящики";
@@ -633,6 +640,7 @@ namespace ExtendedOptions
             strings.strPersistentRope = L"Rep och bungy förblir fästa";
             strings.strRapidPlay = L"Snabbt spel";
             strings.strFortMode = L"Fortläge";
+            strings.hintFortMode = L"\n2 lag eller allianser är åtskilda på motsatta sidor.";
             strings.strIndestructibleTerrain = L"Oförstörbar terräng";
             strings.strInvisibleTerrain = L"Osynlig terräng";
             strings.strFastCrates = L"Snabba lådor";
@@ -674,7 +682,7 @@ namespace ExtendedOptions
             strings.strRapidPlay = L"快速游戏";
             strings.hintRapidPlay = L"减少延迟和停顿时间，加快游戏节奏。";
             strings.strFortMode = L"堡垒模式";
-            strings.hintFortMode = L"启用堡垒模式。";
+            strings.hintFortMode = L"两支队伍或两个联盟被分隔在相对的两侧。";
             strings.strIndestructibleTerrain = L"地形不可被破坏";
             strings.hintIndestructibleTerrain = L"地形无法被破坏。注意：该功能显著影响游戏策略，请谨慎选择地形！";
             strings.strInvisibleTerrain = L"地图隐形";

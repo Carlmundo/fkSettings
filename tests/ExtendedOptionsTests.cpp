@@ -105,7 +105,7 @@ static void LanguageTests(const char* path)
         { "cs", L"Re\u017eim pevnost\u00ed" }, { "de", L"Festungsmodus" }, { "en", L"Fort Mode" },
         { "es", L"Modo fortaleza" }, { "es-419", L"Modo fortaleza" }, { "fr", L"Mode forteresse" },
         { "is", L"Virkjahamur" }, { "it", L"Modalit\u00e0 fortezza" }, { "nl", L"Fortmodus" },
-        { "pl", L"Tryb fort\u00f3w" }, { "pt", L"Modo Fortaleza" }, { "pt-br", L"Modo Fortaleza" },
+        { "pl", L"Tryb Fortyfikacji" }, { "pt", L"Modo Fortaleza" }, { "pt-br", L"Modo Fortaleza" },
         { "ru", L"\u0420\u0435\u0436\u0438\u043c \u0444\u043e\u0440\u0442\u043e\u0432" },
         { "sv", L"Fortl\u00e4ge" }, { "zh-Hans", L"\u5821\u5792\u6a21\u5f0f" },
     };
@@ -130,7 +130,7 @@ static void LanguageTests(const char* path)
         for (const auto& option : EO::Options)
         {
             Check(!option.label->empty(), "all option labels are filled in the requested languages");
-            Check(option.hint->empty() != expected->hints,
+            Check(option.hint->empty() != (expected->hints || option.index == EO::OptionIndex::FortMode),
                 "translated hints are populated and unmapped hints retain blank placeholders");
         }
         for (const auto& entry : herdIds)
