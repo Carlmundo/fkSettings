@@ -35,7 +35,7 @@ and players can change their own teams. Choices are synchronised for late joins
 and every round, including turn order and shared frontend victories. All players
 must use the latest version. See [online alliances](docs/online-alliances.md).
 
-Game options (dialog 154) now includes **Extended Options** with 24 checkboxes
+Game options (dialog 154) now includes **Extended Options** with 25 checkboxes
 and three numeric trackbars. Values persist in an appended `.opt` extension, transfer with the
 host's online options, and are written to `Data/extended.dat` for an engine
 extension to consume. See [file offsets and verification](docs/extended-options.md).

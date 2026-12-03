@@ -101,6 +101,14 @@ static void LanguageTests(const char* path)
         { "sv", L"Vattenf\u00e5r", L"Hjord", L"Ut\u00f6kade Spelinst\u00e4llningar", false },
         { "zh-Hans", L"\u6c34\u4e2d\u7ef5\u7f8a", L"\u7fa4\u53d1\u6b66\u5668", L"\u6269\u5c55\u9009\u9879", true },
     };
+    const std::pair<const char*, const wchar_t*> fortTranslations[] = {
+        { "cs", L"Re\u017eim pevnost\u00ed" }, { "de", L"Festungsmodus" }, { "en", L"Fort Mode" },
+        { "es", L"Modo fortaleza" }, { "es-419", L"Modo fortaleza" }, { "fr", L"Mode forteresse" },
+        { "is", L"Virkjahamur" }, { "it", L"Modalit\u00e0 fortezza" }, { "nl", L"Fortmodus" },
+        { "pl", L"Tryb fort\u00f3w" }, { "pt", L"Modo Fortaleza" }, { "pt-br", L"Modo Fortaleza" },
+        { "ru", L"\u0420\u0435\u0436\u0438\u043c \u0444\u043e\u0440\u0442\u043e\u0432" },
+        { "sv", L"Fortl\u00e4ge" }, { "zh-Hans", L"\u5821\u5792\u6a21\u5f0f" },
+    };
     for (const char* language : { "cs", "de", "en", "es", "es-419", "fr", "is", "it", "nl", "pl", "pt", "pt-br",
         "ru", "sv", "zh-Hans", "de\r\n", "\xEF\xBB\xBF" "zh-Hans\r\n" })
     {
@@ -113,6 +121,9 @@ static void LanguageTests(const char* path)
             if (strcmp(code, entry.code) == 0)
                 expected = &entry;
         Check(expected != nullptr, "every supported language has translation expectations");
+        for (const auto& entry : fortTranslations)
+            if (strcmp(code, entry.first) == 0)
+                Check(EO::strings.strFortMode == entry.second, "Fort Mode is translated in every supported language");
         Check(EO::strings.strAquaSheep == expected->aquaSheep && EO::strings.strHerd == expected->herd &&
             EO::strings.strExtendedOptions == expected->title,
             "language selection preserves Unicode and translated group titles");
@@ -160,12 +171,14 @@ static void SchemeTests()
         EO::OptionIndex::InstantMines, EO::OptionIndex::HerdDynamite, EO::OptionIndex::HerdMine,
         EO::OptionIndex::HerdMingVase, EO::OptionIndex::HerdSheep,
         EO::OptionIndex::DisableBackflip, EO::OptionIndex::DisableUnlockedAim,
+        EO::OptionIndex::FortMode,
     };
     static_assert(sizeof(storageOrder) / sizeof(storageOrder[0]) == EO::OptionCount, "Complete byte map");
     for (size_t index = 0; index < EO::OptionCount; ++index)
     {
         Check(EO::ToIndex(storageOrder[index]) == index, "explicit indexes match the updated byte map");
-        Check(EO::Options[index].index == storageOrder[index], "current visual order matches the updated byte map");
+        Check(EO::FindOption(index) && EO::FindOption(index)->index == storageOrder[index],
+            "every stored option is present independently of its visual position");
     }
     auto payload = EO::image + EO::OptionsRva;
     for (size_t i = 0; i < EO::NativePayloadSize; ++i) payload[i] = static_cast<BYTE>(i);
@@ -178,7 +191,7 @@ static void SchemeTests()
         fwrite(header, 1, sizeof(header), file);
         EO::values = Pattern(index);
         Check(SW::WriteFile(payload, 128, 1, file) == 1, "shared hook writes native scheme");
-        Check(ftell(file) == 166, "135 native bytes plus thirty-one extension bytes");
+        Check(ftell(file) == 167, "135 native bytes plus thirty-two extension bytes");
         fflush(file);
         rewind(file);
         char restoredHeader[7];
@@ -186,7 +199,7 @@ static void SchemeTests()
         Check(memcmp(header, restoredHeader, 7) == 0, "native header unchanged");
         EO::values.fill(0);
         Check(SW::ReadFile(payload, 128, 1, file) == 1, "shared hook reads native scheme");
-        Check(EO::values == Pattern(index), "all twenty-seven independent values round trip");
+        Check(EO::values == Pattern(index), "all twenty-eight independent values round trip");
         Check(memcmp(payload, expected.data(), 128) == 0, "native option bytes unchanged");
         fseek(file, 135, SEEK_SET);
         EO::Extension extension{};
@@ -201,6 +214,8 @@ static void SchemeTests()
     const size_t shortPayload = badSignature + 1;
     for (size_t variant = 0; variant <= shortPayload; ++variant)
     {
+        // The complete old 31-byte format is valid, with Fort Mode disabled.
+        if (variant == EO::LegacyExtensionSize) continue;
         auto file = static_cast<FILE*>(Open("Release/extended-options-test.opt", "w+b"));
         Write(expected.data(), 1, expected.size() - (variant == shortPayload ? 1 : 0), file);
         EO::Extension extension{ { 'P', 'L', 'U', 'S' }, Pattern(EO::OptionCount) };
@@ -217,6 +232,23 @@ static void SchemeTests()
         SW::ReadFile(payload, 128, 1, file);
         Check(EO::values == Pattern(EO::OptionCount + 1), "legacy, short native data or invalid extension resets all values");
         fclose(file);
+    }
+    for (bool invalid : { false, true })
+    {
+        auto oldFile = static_cast<FILE*>(Open("Release/extended-options-test.opt", "w+b"));
+        Write(expected.data(), 1, expected.size(), oldFile);
+        EO::Extension oldExtension{ { 'P', 'L', 'U', 'S' }, Pattern(EO::OptionCount) };
+        oldExtension.values[27] = 0;
+        auto oldValues = oldExtension.values;
+        if (invalid) oldExtension.values[0] = 2;
+        Write(&oldExtension, 1, EO::LegacyExtensionSize, oldFile);
+        fflush(oldFile);
+        rewind(oldFile);
+        EO::values.fill(1);
+        SW::ReadFile(payload, 128, 1, oldFile);
+        Check(EO::values == (invalid ? Pattern(EO::OptionCount + 1) : oldValues),
+            "old PLUS schemes retain valid settings with Fort Mode off and reject invalid values");
+        fclose(oldFile);
     }
     auto file = static_cast<FILE*>(Open("Release/extended-options-test.opt", "w+b"));
     SW::WriteFile(expected.data(), 128, 1, file);
@@ -270,10 +302,13 @@ static void LaunchTests()
         Check(Read(&extension, 1, sizeof(extension), sidecar) == sizeof(extension), "sidecar format length");
         Check(memcmp(extension.magic, "PLUS", 4) == 0, "sidecar includes explicit weapon defaults even when game options are unset");
         Check(EO::Valid(extension), "active sidecar values are valid");
+        Check(ftell(sidecar) == 0x20, "weapon block immediately follows the 32-byte options block");
+        Check(fseek(sidecar, 0x1f, SEEK_SET) == 0 && fgetc(sidecar) == Pattern(index)[27],
+            "Fort Mode occupies exactly extended.dat byte 0x1F");
         SW::Settings::Bytes properties;
         Check(Read(properties.data(),1,properties.size(),sidecar)==properties.size() && properties==SW::Properties(),
-            "seventy weapon-group bytes immediately follow all twenty-seven existing options");
-        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==101, "sidecar byte order and exact length");
+            "seventy weapon-group bytes follow Fort Mode in frontend order");
+        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==102, "sidecar byte order and exact length");
         fclose(sidecar);
         auto native = static_cast<FILE*>(Open(gamePath, "rb"));
         std::vector<BYTE> restored(0xcd4);
@@ -298,7 +333,7 @@ static void LaunchTests()
     Check(GetFileAttributesA("Release/extended-options-launch/extended.dat.tmp") == INVALID_FILE_ATTRIBUTES,
         "failed sidecar leaves no partial file");
     RemoveDirectoryA(sidecarPath);
-    puts("PASS: 101-byte launch sidecar, existing option offsets, native game.dat preservation, stream lifetime and write failure");
+    puts("PASS: 102-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
 }
 
 static std::vector<BYTE> sent;
@@ -327,7 +362,7 @@ static void NetworkTests()
         {
             EO::values = Pattern(index);
             FN::SendPacketToPlayer(lobby.data(), nullptr, 1, 2, native.data(), static_cast<uint32_t>(native.size()));
-            Check(sent.size() == 163 && memcmp(sent.data(), native.data(), native.size()) == 0, "targeted options transfer preserves native packet");
+            Check(sent.size() == 164 && memcmp(sent.data(), native.data(), native.size()) == 0, "targeted options transfer preserves native packet");
             Check(memcmp(sent.data() + EO::NativePacketSize, "PLUS", 4) == 0,
                 "lobby signature remains PLUS including all-unset settings");
             auto targeted = sent;
@@ -341,6 +376,12 @@ static void NetworkTests()
             FN::ReceiveLobbyPacket(lobby.data(), nullptr, 99, sent.data(), static_cast<uint32_t>(sent.size() + transport * 4));
             Check(EO::values == Pattern(0), "non-host cannot change extended options");
         }
+        auto oldPacket = sent;
+        oldPacket.pop_back();
+        oldPacket[EO::NativePacketSize + 4] = 1;
+        EO::values.fill(1);
+        FN::ReceiveLobbyPacket(lobby.data(), nullptr, 42, oldPacket.data(), static_cast<uint32_t>(oldPacket.size() + transport * 4));
+        Check(EO::values == Pattern(0), "old host extension retains settings and clears Fort Mode");
         EO::values.fill(1);
         FN::ReceiveLobbyPacket(lobby.data(), nullptr, 42, native.data(), static_cast<uint32_t>(native.size() + transport * 4));
         Check(EO::values == Pattern(EO::OptionCount + 1), "legacy host clears extension");
@@ -459,9 +500,9 @@ static void EditorTests(const char* path)
     Check(EO::WindowText(hintBox) == configuredGodHint, "mouse routing shows user configured English God Mode hint");
     SendMessageW(hoveredGod, WM_MOUSELEAVE, 0, 0);
     Check(scrollTotal.cx == native.right && scrollTotal.cy > native.bottom, "extend native scroll height without changing width");
-    const int expectedOffsets[] = { 0, 11, 22, 33, 64, 75, 86, 97, 108, 119, 130, 141, 152, 163,
+    const int expectedOffsets[] = { 0, 11, 22, 33, 64, 75, 86, 97, 108, 119, 130, 141, 152, 163, 174,
         0, 11, 22, 53, 84, 95, 106, 117, 128, 139, 150, 161, 172 };
-    const int expectedGaps[] = { 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
+    const int expectedGaps[] = { 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
         0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2 };
     RECT firstCheckbox{}, secondCheckbox{}, firstSliderLabel{}, secondSliderLabel{};
     GetWindowRect(editor->controls[0], &firstCheckbox);
@@ -472,12 +513,14 @@ static void EditorTests(const char* path)
     const int halfGap = (checkboxPitch + 1) / 2;
     Check(sameSpacing(secondCheckbox.top - firstCheckbox.top, nextNativeCheckbox.top - nativeCheckbox.top),
         "checkbox pitch matches original controls");
-    RECT instantMines{}, herdDynamite{}, rapidPlay{}, terrain{}, suicideBomber{}, aquaSheep{}, herdSheep{}, backflip{};
+    RECT instantMines{}, herdDynamite{}, rapidPlay{}, fortMode{}, terrain{}, suicideBomber{}, aquaSheep{}, herdSheep{}, backflip{};
     GetWindowRect(editor->controls[20], &instantMines);
     GetWindowRect(editor->controls[21], &herdDynamite);
     Check(sameSpacing(herdDynamite.top - instantMines.top, checkboxPitch),
         "Aqua Sheep and Instant Mines precede herd weapons without an extra gap");
     GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::RapidPlay)], &rapidPlay);
+    GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::FortMode)], &fortMode);
+    Check(sameSpacing(fortMode.top - rapidPlay.top, checkboxPitch), "Fort Mode immediately follows Rapid Play");
     GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::IndestructibleTerrain)], &terrain);
     GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::SuicideBomber)], &suicideBomber);
     GetWindowRect(editor->controls[19], &aquaSheep);
@@ -485,7 +528,7 @@ static void EditorTests(const char* path)
         "Suicide Bomber immediately precedes Aqua Sheep");
     GetWindowRect(editor->controls[24], &herdSheep);
     GetWindowRect(editor->controls[25], &backflip);
-    Check(sameSpacing(terrain.top - rapidPlay.top, checkboxPitch + halfGap) &&
+    Check(sameSpacing(terrain.top - fortMode.top, checkboxPitch + halfGap) &&
         sameSpacing(suicideBomber.top - secondSliderLabel.top,
             nativeSecondSliderLabel.top - nativeFirstSliderLabel.top + halfGap) &&
         sameSpacing(backflip.top - herdSheep.top, checkboxPitch + halfGap),
@@ -510,8 +553,8 @@ static void EditorTests(const char* path)
     {
         const bool slider = EO::Options[i].IsSlider();
         const size_t storageIndex = EO::ToIndex(EO::Options[i].index);
-        const HWND control = editor->controls[i];
-        const HWND labelWindow = slider ? editor->labels[i] : control;
+        const HWND control = editor->controls[EO::ToIndex(EO::Options[i].index)];
+        const HWND labelWindow = slider ? editor->labels[EO::ToIndex(EO::Options[i].index)] : control;
         wchar_t label[100]{};
         GetWindowTextW(labelWindow, label, 100);
         Check(label == *EO::Options[i].label, "every requested option label present");
@@ -523,7 +566,7 @@ static void EditorTests(const char* path)
         Check(GetWindowLongPtrW(control, GWL_STYLE) & WS_TABSTOP, "option is keyboard reachable");
         RECT labelBounds{};
         GetWindowRect(labelWindow, &labelBounds);
-        RECT expected{ i < 14 ? 14 : 205, 490 + expectedOffsets[i], 0, 0 };
+        RECT expected{ i < 15 ? 14 : 205, 490 + expectedOffsets[i], 0, 0 };
         MapDialogRect(window, &expected);
         expected.top += expectedGaps[i] * halfGap;
         MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&expected), 2);
@@ -552,7 +595,7 @@ static void EditorTests(const char* path)
                 sameSpacing(bounds.bottom - bounds.top, nativeSlider.bottom - nativeSlider.top),
                 "caption height and label-to-trackbar distance match native controls");
             RECT readoutBounds{};
-            GetWindowRect(editor->readouts[i], &readoutBounds);
+            GetWindowRect(editor->readouts[EO::ToIndex(EO::Options[i].index)], &readoutBounds);
             Check(sameSpacing(readoutBounds.top - bounds.top, nativeReadout.top - nativeSlider.top) &&
                 sameSpacing(readoutBounds.bottom - readoutBounds.top, nativeReadout.bottom - nativeReadout.top),
                 "numeric readout height and alignment match native controls");
@@ -562,7 +605,7 @@ static void EditorTests(const char* path)
             Check(SendMessageW(control, TBM_GETPOS, 0, 0) == 0, "initial slider zero restored");
             Check(EO::Options[i].zeroStringId == zeroString, "zero uses requested string ID");
             wchar_t readout[100]{};
-            GetWindowTextW(editor->readouts[i], readout, 100);
+            GetWindowTextW(editor->readouts[EO::ToIndex(EO::Options[i].index)], readout, 100);
             Check(wcscmp(readout, i == EO::ToIndex(EO::OptionIndex::SuperShopperCrates) ? L"No" : L"Default") == 0, "zero readout fallback");
             wchar_t localized[100]{};
             Check(LoadStringW(module, zeroString, localized, 100) != 0 && EO::ValueText(EO::Options[i], module) == localized,
@@ -570,7 +613,7 @@ static void EditorTests(const char* path)
             SendMessageW(control, WM_KEYDOWN, VK_END, 0);
             SendMessageW(control, WM_KEYUP, VK_END, 0);
             Check(EO::values[storageIndex] == maximum, "keyboard End on actual trackbar writes maximum immediately");
-            GetWindowTextW(editor->readouts[i], readout, 100);
+            GetWindowTextW(editor->readouts[EO::ToIndex(EO::Options[i].index)], readout, 100);
             Check(std::wstring(readout) == (i == EO::ToIndex(EO::OptionIndex::SuperShopperCrates) ? L"Unlimited" : std::to_wstring(maximum)), "maximum readout");
             if (i == EO::ToIndex(EO::OptionIndex::SuperShopperCrates))
             {
@@ -592,20 +635,20 @@ static void EditorTests(const char* path)
         for (size_t j = 0; j < EO::OptionCount; ++j)
             if (j != storageIndex) Check(EO::values[j] == before[j], "control does not modify another option");
         if (i + 1 < EO::OptionCount)
-            Check(GetNextDlgTabItem(root, control, FALSE) == editor->controls[i + 1],
+            Check(GetNextDlgTabItem(root, control, FALSE) == editor->controls[EO::ToIndex(EO::Options[i + 1].index)],
                 "forward tab order follows list including sliders and spacing");
         if (i > 0)
         {
             const HWND previousControl = GetNextDlgTabItem(root, control, TRUE);
-            if (previousControl != editor->controls[i - 1])
+            if (previousControl != editor->controls[EO::ToIndex(EO::Options[i - 1].index)])
                 fprintf(stderr, "Tab mismatch at option %zu: previous ID %d, expected ID %d\n", i,
-                    GetDlgCtrlID(previousControl), GetDlgCtrlID(editor->controls[i - 1]));
-            Check(previousControl == editor->controls[i - 1], "reverse tab order follows list");
+                    GetDlgCtrlID(previousControl), GetDlgCtrlID(editor->controls[EO::ToIndex(EO::Options[i - 1].index)]));
+            Check(previousControl == editor->controls[EO::ToIndex(EO::Options[i - 1].index)], "reverse tab order follows list");
         }
     }
     Check(edits == EO::OptionCount, "each edit uses native scheme edit handler once");
     wchar_t lastLabel[100]{};
-    GetWindowTextW(editor->controls.back(), lastLabel, 100);
+    GetWindowTextW(editor->controls[EO::ToIndex(EO::Options[EO::OptionCount - 1].index)], lastLabel, 100);
     Check(wcscmp(lastLabel, L"Disable Unlocked Aim") == 0, "Disable Unlocked Aim is last");
     const auto beforeLanguageChange = EO::values;
     const int editsBeforeLanguageChange = edits;
@@ -719,7 +762,7 @@ static void EditorTests(const char* path)
         EO::values = beforeClick;
         EO::RefreshEditors();
     }
-    puts("PASS: mouse hit testing and button input reach all 27 options with group transparent and behind controls");
+    puts("PASS: mouse hit testing and button input reach all 28 options with group transparent and behind controls");
     const int editsBeforeSave = edits;
     auto saved = static_cast<FILE*>(Open("Release/extended-options-test.opt", "w+b"));
     EO::values = Pattern(EO::OptionCount);
@@ -730,20 +773,20 @@ static void EditorTests(const char* path)
     SW::ReadFile(EO::image + EO::OptionsRva, 128, 1, saved);
     fclose(saved);
     for (size_t i = 0; i < EO::OptionCount; ++i)
-        Check(EO::Options[i].IsSlider() ? SendMessageW(editor->controls[i], TBM_GETPOS, 0, 0) == EO::Options[i].maximum :
-            SendMessageW(editor->controls[i], BM_GETCHECK, 0, 0) == BST_CHECKED,
+        Check(EO::Options[i].IsSlider() ? SendMessageW(editor->controls[EO::ToIndex(EO::Options[i].index)], TBM_GETPOS, 0, 0) == EO::Options[i].maximum :
+            SendMessageW(editor->controls[EO::ToIndex(EO::Options[i].index)], BM_GETCHECK, 0, 0) == BST_CHECKED,
             "loading another scheme refreshes all checks and sliders");
     Check(edits == editsBeforeSave, "loading scheme does not mark it User defined");
     EO::ResetDefault();
     for (size_t i = 0; i < EO::OptionCount; ++i)
         if (EO::Options[i].IsSlider())
         {
-            Check(SendMessageW(editor->controls[i], TBM_GETPOS, 0, 0) == 0, "Default resets numeric slider");
+            Check(SendMessageW(editor->controls[EO::ToIndex(EO::Options[i].index)], TBM_GETPOS, 0, 0) == 0, "Default resets numeric slider");
             wchar_t text[100]{};
-            GetWindowTextW(editor->readouts[i], text, 100);
+            GetWindowTextW(editor->readouts[EO::ToIndex(EO::Options[i].index)], text, 100);
             Check(wcscmp(text, i == EO::ToIndex(EO::OptionIndex::SuperShopperCrates) ? L"No" : L"Default") == 0, "Default restores special zero label");
         }
-        else Check(SendMessageW(editor->controls[i], BM_GETCHECK, 0, 0) == BST_UNCHECKED, "Default clears visible checkbox");
+        else Check(SendMessageW(editor->controls[EO::ToIndex(EO::Options[i].index)], BM_GETCHECK, 0, 0) == BST_UNCHECKED, "Default clears visible checkbox");
     EO::strings.hintGodMode = L"Closing hint";
     SendMessageW(editor->controls[0], WM_MOUSEMOVE, 0, 0);
     DestroyWindow(window);
@@ -755,17 +798,17 @@ static void EditorTests(const char* path)
     // its fixed index. Exercise actual control notifications in this layout.
     std::array<EO::Option, EO::OptionCount> moved{};
     std::copy(EO::Options, EO::Options + EO::OptionCount, moved.begin());
-    std::rotate(moved.begin(), moved.begin() + 1, moved.begin() + 14);
-    std::rotate(moved.begin() + 14, moved.begin() + 15, moved.end());
+    std::rotate(moved.begin(), moved.begin() + 1, moved.begin() + 15);
+    std::rotate(moved.begin() + 15, moved.begin() + 16, moved.end());
     int row[2]{};
     for (size_t position = 0; position < moved.size(); ++position)
     {
         auto& option = moved[position];
-        option.column = position < 14 ? 0 : 1;
+        option.column = position < 15 ? 0 : 1;
         option.row = row[option.column];
         option.blankLines = 0;
         row[option.column] += option.IsSlider() ? 2 : 1;
-        Check(EO::ToIndex(option.index) != position, "every option moved to a different position");
+        Check(option.index != EO::Options[position].index, "every option moved to a different position");
     }
     window = CreateDialogIndirectParamW(module, resourceTemplate, container, DialogProc, 0);
     Check(window != nullptr, "create reordered dialog fixture");
@@ -1139,10 +1182,10 @@ static void SchemeDiscoveryTests(BYTE* frontend)
     EO::values = Pattern(EO::OptionCount);
     const auto populated = EO::CurrentExtension();
     writeFixture("legacy.opt", 135);
-    writeFixture("all-zero.opt", 166, &zero);
-    writeFixture("populated.opt", 166, &populated);
+    writeFixture("all-zero.opt", 167, &zero);
+    writeFixture("populated.opt", 167, &populated);
     writeFixture("truncated.opt", 165);
-    writeFixture("oversized.opt", 167);
+    writeFixture("oversized.opt", 168);
     writeFixture("future.opt", 366, &populated);
     writeFixture("empty.opt", 0);
     writeFixture("unrelated.wep", 135);

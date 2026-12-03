@@ -55,8 +55,9 @@ namespace
         { OptionIndex::LowGravity, &strings.strLowGravity, &strings.hintLowGravity, 1, 10, 0, 0, 0, 1 },
         { OptionIndex::PersistentRope, &strings.strPersistentRope, &strings.hintPersistentRope, 1, 11, 0, 0, 0, 1 },
         { OptionIndex::RapidPlay, &strings.strRapidPlay, &strings.hintRapidPlay, 1, 12, 0, 0, 0, 1 },
-        { OptionIndex::IndestructibleTerrain, &strings.strIndestructibleTerrain, &strings.hintIndestructibleTerrain, 1, 13, 0, 0, 0, 2 },
-        { OptionIndex::InvisibleTerrain, &strings.strInvisibleTerrain, &strings.hintInvisibleTerrain, 1, 14, 0, 0, 0, 2 },
+        { OptionIndex::FortMode, &strings.strFortMode, &strings.hintFortMode, 1, 13, 0, 0, 0, 1 },
+        { OptionIndex::IndestructibleTerrain, &strings.strIndestructibleTerrain, &strings.hintIndestructibleTerrain, 1, 14, 0, 0, 0, 2 },
+        { OptionIndex::InvisibleTerrain, &strings.strInvisibleTerrain, &strings.hintInvisibleTerrain, 1, 15, 0, 0, 0, 2 },
         { OptionIndex::FastCrates, &strings.strFastCrates, &strings.hintFastCrates, 1, 0, 0, 1 },
         { OptionIndex::CrateSpy, &strings.strCrateSpy, &strings.hintCrateSpy, 1, 1, 0, 1 },
         { OptionIndex::CrateLimit, &strings.strCrateLimit, &strings.hintCrateLimit, 100, 2, 99, 1 },
@@ -100,14 +101,16 @@ namespace
     constexpr int SliderExtraHeight = 31 - 2 * RowHeight;
     constexpr int FirstRowTop = 490;
     // Both columns have two half-row gaps, added after DLU-to-pixel conversion.
-    constexpr int GroupBottom = FirstRowTop + 16 * RowHeight + SliderExtraHeight + 6;
+    constexpr int GroupBottom = FirstRowTop + 17 * RowHeight + SliderExtraHeight + 6;
     constexpr int ExtraHeight = GroupBottom - 468;
     struct Extension
     {
         char magic[4];
         std::array<unsigned char, OptionCount> values;
     };
-    static_assert(sizeof(Extension) == 31, "File contract: PLUS followed by twenty-seven bytes");
+    static_assert(sizeof(Extension) == 32, "File contract: PLUS followed by twenty-eight bytes");
+    constexpr size_t LegacyExtensionSize = 31; // Before Fort Mode was appended.
+    static_assert(4 + ToIndex(OptionIndex::FortMode) == 0x1f, "Fort Mode occupies extended.dat byte 0x1F");
     BYTE* image = nullptr;
     bool enabled = false;
     // Storage order is OptionIndex, independent of the Options layout order.
@@ -587,16 +590,19 @@ namespace
     {
         Extension extension = CurrentExtension();
         // Weapon properties are explicit, including their native defaults.
-        // Keep PLUS even when all twenty-seven game-option bytes are zero.
+        // Keep PLUS even when all twenty-eight game-option bytes are zero.
         const auto& properties = SecretWeapons::Properties();
+        static_assert(sizeof(extension) == SecretWeaponSettings::FileOffset, "Weapon properties immediately follow the options");
+        std::array<BYTE, SecretWeaponSettings::FileSize> sidecar{};
+        memcpy(sidecar.data(), &extension, sizeof(extension));
+        memcpy(sidecar.data() + SecretWeaponSettings::FileOffset, properties.data(), properties.size());
         // The original is removed when game.dat opens. Publish only a complete
         // closed file; a failed write cannot leave previous or partial settings.
         const std::string temporary = path + ".tmp";
         HANDLE file = CreateFileA(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) return false;
         DWORD written = 0;
-        bool success = ::WriteFile(file, &extension, sizeof(extension), &written, nullptr) && written == sizeof(extension);
-        if (success) success = ::WriteFile(file, properties.data(), static_cast<DWORD>(properties.size()), &written, nullptr) && written == properties.size();
+        bool success = ::WriteFile(file, sidecar.data(), static_cast<DWORD>(sidecar.size()), &written, nullptr) && written == sidecar.size();
         if (!CloseHandle(file)) success = false;
         if (success) success = MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
         if (!success) DeleteFileA(temporary.c_str());
@@ -699,8 +705,13 @@ void ReadScheme(void* buffer, size_t size, size_t count, void* stream, size_t re
     if (!enabled || buffer != image + OptionsRva || size != NativePayloadSize || count != 1) return;
     values.fill(0);
     Extension extension{};
-    if (result == count && read(&extension, 1, sizeof(extension), stream) == sizeof(extension) && Valid(extension))
-        values = extension.values;
+    if (result == count)
+    {
+        const size_t length = read(&extension, 1, sizeof(extension), stream);
+        // Older PLUS schemes retain their values with Fort Mode disabled.
+        if ((length == LegacyExtensionSize || length == sizeof(extension)) && Valid(extension))
+            values = extension.values;
+    }
     RefreshEditors();
 }
 
@@ -745,10 +756,10 @@ bool ReceivePacket(uint32_t sender, uint32_t host, const void* packet, uint32_t 
     if (sender == host)
     {
         values.fill(0);
-        if (length == Packet{}.size())
+        if (length == NativePacketSize + LegacyExtensionSize || length == Packet{}.size())
         {
-            Extension extension;
-            memcpy(&extension, static_cast<const BYTE*>(packet) + NativePacketSize, sizeof(extension));
+            Extension extension{};
+            memcpy(&extension, static_cast<const BYTE*>(packet) + NativePacketSize, length - NativePacketSize);
             if (Valid(extension)) values = extension.values;
         }
         RefreshEditors();

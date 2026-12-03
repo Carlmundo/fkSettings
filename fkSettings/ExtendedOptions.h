@@ -6,7 +6,7 @@
 
 namespace ExtendedOptions
 {
-    constexpr size_t OptionCount = 27;
+    constexpr size_t OptionCount = 28;
     // Explicit file/packet byte indexes. Renumber only for intentional format changes.
     enum class OptionIndex : size_t
     {
@@ -37,6 +37,7 @@ namespace ExtendedOptions
         HerdSheep = 24,
         DisableBackflip = 25,
         DisableUnlockedAim = 26,
+        FortMode = 27,
     };
     constexpr size_t ToIndex(OptionIndex index) { return static_cast<size_t>(index); }
     constexpr size_t NativePacketSize = 0x84;

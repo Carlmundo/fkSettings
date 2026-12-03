@@ -500,7 +500,7 @@ static void PropertyTests()
 {
     namespace S = SW::Settings;
     const auto pattern = PropertyPattern();
-    Check(S::Valid(pattern) && pattern.size() == 70 && S::FileSize == 101, "property ranges and exact grouped contract");
+    Check(S::Valid(pattern) && pattern.size() == 70 && S::FileOffset == 0x20 && S::FileSize == 102, "property ranges and exact grouped contract");
     const size_t offsets[]{0,12,20,28,36,45,53,59};
     for (size_t i=0; i<S::WeaponCount; ++i)
         Check(S::Weapons[i].offset == offsets[i], "independent weapon-group byte offsets");
@@ -627,6 +627,13 @@ static BOOL __fastcall NativeLoadString(void* object, void*, UINT stringId)
     return TRUE;
 }
 
+static int soundPlayCalls = 0;
+static void __fastcall NativePlaySound(void* object, void*, int soundId)
+{
+    Check(object == SW::image + 0x176a40 && soundId == 0x18, "selection sound uses native frontend audio object and sound ID 0x18");
+    ++soundPlayCalls;
+}
+
 static int defaultLoadCalls = 0;
 static void __fastcall NativeDefault(void*, void*)
 {
@@ -686,6 +693,7 @@ static void EditorTests()
     SW::strings.strSheepStrike = L"Ataque de Ovelhas \u00e1";
     SW::secretStocks.fill(0);
     SW::loadNativeString = reinterpret_cast<SW::LoadNativeString>(NativeLoadString);
+    SW::playSelectionSound = reinterpret_cast<SW::PlayNativeSound>(NativePlaySound);
     SW::originalDefault = reinterpret_cast<SW::Select>(NativeDefault);
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_BAR_CLASSES };
     Check(InitCommonControlsEx(&controls) != FALSE, "initialize trackbar controls");
@@ -1101,13 +1109,23 @@ static void EditorTests()
     SendMessageW(root, WM_ACTIVATE, WA_INACTIVE, 0);
     ActivationTests(object.data(), *editor, pageObject.data());
     SendMessageW(list, LB_SETCURSEL, 0, 0);
+    soundPlayCalls = 0;
     SW::SelectWeapon(object.data(), nullptr);
     Check(!editor->secretSelected && (GetWindowLongW(page, GWL_STYLE) & WS_VISIBLE), "restore same native page");
+    Check(soundPlayCalls == 1, "returning from a secret weapon to the same native weapon plays the selection sound");
     Check(GetFocus() == list, "move focus off secret controls before hiding them");
+    soundPlayCalls = 0;
     SendMessageW(list, LB_SETCURSEL, 38, 0);
     SW::SelectWeapon(object.data(), nullptr);
+    Check(soundPlayCalls == 1, "selecting a secret weapon from a native weapon plays the selection sound");
+    SW::SelectWeapon(object.data(), nullptr);
+    Check(soundPlayCalls == 1, "re-selecting the active secret weapon does not replay the selection sound");
+    SendMessageW(list, LB_SETCURSEL, 39, 0);
+    SW::SelectWeapon(object.data(), nullptr);
+    Check(soundPlayCalls == 2, "switching between secret weapons plays the selection sound");
     SendMessageW(list, LB_SETCURSEL, 1, 0);
     SW::SelectWeapon(object.data(), nullptr);
+    Check(soundPlayCalls == 2, "switching from a secret weapon to a different native weapon lets native SelectWeapon play the sound once");
     Check(editor->nativeSelection == 1 && SW::GetSelection(listObject.data(), nullptr) == 1, "switch to different native weapon");
     Check(nativeSelectCalls > 0, "native selection handler remains active");
     const auto previousResources=SW::resourceModule;

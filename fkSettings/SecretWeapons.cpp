@@ -69,6 +69,7 @@ namespace
     using Selection = int (__thiscall*)(void*);
     using PrepareStocks = void (__thiscall*)(void*, int);
     using LoadNativeString = BOOL (__thiscall*)(void*, UINT);
+    using PlayNativeSound = void (__thiscall*)(void*, int);
     using CreateFormView = BOOL (__thiscall*)(void*, LPCSTR, LPCSTR, DWORD, const RECT*, void*, UINT, void*);
     Read originalRead = nullptr;
     Write originalWrite = nullptr;
@@ -78,6 +79,7 @@ namespace
     Selection originalSelection = nullptr;
     PrepareStocks originalPrepareStocks = nullptr;
     LoadNativeString loadNativeString = nullptr;
+    PlayNativeSound playSelectionSound = nullptr;
     CreateFormView originalCreateFormView = nullptr;
 
     struct Editor
@@ -803,6 +805,12 @@ namespace
         return originalSelection(listObject);
     }
 
+    void PlaySelectionSound()
+    {
+        if (playSelectionSound)
+            playSelectionSound(image + 0x176a40, 0x18);
+    }
+
     void __fastcall SelectWeapon(void* object, void*)
     {
         auto editor = GetEditor(ObjectWindow(object));
@@ -816,6 +824,9 @@ namespace
         {
             SwitchGuard switching(editor->switchingPage);
             const bool wasSecret = editor->secretSelected;
+            const size_t secretIndex = static_cast<size_t>(index - NativeWeaponCount);
+            if (!wasSecret || editor->secretIndex != secretIndex)
+                PlaySelectionSound();
             if (!wasSecret)
             {
                 // Keep the native handler's last valid page selection intact.
@@ -823,7 +834,7 @@ namespace
                 ShowNativePage(*editor, false);
             }
             editor->secretSelected = true;
-            editor->secretIndex = index - NativeWeaponCount;
+            editor->secretIndex = secretIndex;
             Refresh(*editor);
             if (!wasSecret)
             {
@@ -835,6 +846,8 @@ namespace
         SwitchGuard switching(editor->switchingPage);
         const bool wasSecret = editor->secretSelected;
         const bool returningToSameNative = wasSecret && index == editor->nativeSelection;
+        if (returningToSameNative)
+            PlaySelectionSound();
         if (wasSecret)
         {
             editor->secretSelected = false;
@@ -1092,13 +1105,18 @@ bool InstallInImage(BYTE* frontendImage)
         { 0xce9ac, "\x55\x8b\xec\x83\xec\x40\x8b\x45\x20\x53\x56\x8b\xf1", 13, reinterpret_cast<void*>(CreateNativePage), reinterpret_cast<void**>(&originalCreateFormView) },
     };
     if (memcmp(image + 0xc5b02, "\x55\x8b\xec\x81\xec\x04\x01\x00\x00", 9) != 0 ||
-        memcmp(image + 0x2fb7e, "\x68\x00\x00\x00\x50\x6a\x00\x6a\x00\x8b\x4d\xa0\xe8\x1d\xee\x09\x00", 17) != 0)
+        memcmp(image + 0x2fb7e, "\x68\x00\x00\x00\x50\x6a\x00\x6a\x00\x8b\x4d\xa0\xe8\x1d\xee\x09\x00", 17) != 0 ||
+        memcmp(image + 0x894b7, "\x6a\x18\xb9", 3) != 0 ||
+        memcmp(image + 0x894be, "\xe8\x11\x98\xf7\xff", 5) != 0 ||
+        memcmp(image + 0x2cd4, "\xe9\xf0\xcb\x01\x00", 5) != 0 ||
+        memcmp(image + 0x1f8c9, "\x55\x8b\xec\x6a\xff\x68", 6) != 0)
         return false;
     // Check every site before creating any hook; addresses are relative to this executable.
     for (const auto& hook : hooks)
         if (memcmp(image + hook.rva, hook.signature, hook.signatureLength) != 0)
             return false;
     loadNativeString = reinterpret_cast<LoadNativeString>(image + 0xc5b02);
+    playSelectionSound = reinterpret_cast<PlayNativeSound>(image + 0x1f8c9);
     size_t created = 0;
     for (const auto& hook : hooks)
     {

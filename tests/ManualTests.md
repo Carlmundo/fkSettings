@@ -35,7 +35,8 @@ Test all of the following with a modern OS and Windows XP.
 - [ ] Extended options - At 100, Super Shopper Crates should show string 4950 ("Unlimited")
 - [ ] Use Tab/Shift+Tab through the new checkboxes and Alt+Tab with one focused; confirm normal focus and frontend responsiveness.
 - [ ] Check different combinations, save an `.opt`, then click the Default button. Confirm all extended checkboxes clear, all extended sliders reset to 0. Check "User defined" naming and Save As/Default state.
-- [ ] Select vanilla schemes from both scheme dropdowns, including while the options editor is hidden; confirm all 27 values reset and special zero labels return.
+- [ ] Select vanilla schemes from both scheme dropdowns, including while the options editor is hidden; confirm all 28 values reset and special zero labels return.
+- [ ] Confirm Fort Mode appears immediately after Rapid Play, is translated in each language, and toggles only byte `0x1F` in `extended.dat`; weapon settings still start at `0x20`.
 - [ ] Secret weapons — online: Change secret stocks after another player has joined, then test a player joining after the changes. Start a multiplayer game and confirm all players receive the host’s configured secret weapon stocks, with no desynchronisation.
 - [ ] CPU teams — icons: Confirm the host and joining players see the correct difficulty icons, including when a team is selected.
 - [ ] CPU teams - Lobby: Add, remove, and re-add CPU teams before and after another player joins. Confirm icons and team lists update on both computers.

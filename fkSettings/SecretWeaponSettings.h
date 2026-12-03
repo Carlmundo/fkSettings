@@ -4,14 +4,14 @@
 #include <cstdint>
 
 // Wire contract shared with fkSettings. No padding, tags or stock bytes in
-// this block: append its 70 bytes immediately after extended.dat offset 0x1E.
+// this block: its 70 bytes start at extended.dat offset 0x20, after Fort Mode at 0x1F.
 namespace SecretWeaponSettings
 {
     enum Property { Damage, Delay, Retreat, Remembered, CrateAmmo, CrateWeight,
         BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, None };
     constexpr size_t WeaponCount = 8;
     constexpr size_t ByteCount = 70;
-    constexpr size_t FileOffset = 31;
+    constexpr size_t FileOffset = 32;
     constexpr size_t FileSize = FileOffset + ByteCount;
     using Bytes = std::array<uint8_t, ByteCount>;
     struct Weapon

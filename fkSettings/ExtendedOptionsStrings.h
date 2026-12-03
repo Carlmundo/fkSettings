@@ -32,6 +32,8 @@ namespace ExtendedOptions
         std::wstring hintPersistentRope;
         std::wstring strRapidPlay;
         std::wstring hintRapidPlay;
+        std::wstring strFortMode;
+        std::wstring hintFortMode;
         std::wstring strIndestructibleTerrain;
         std::wstring hintIndestructibleTerrain;
         std::wstring strInvisibleTerrain;
@@ -114,6 +116,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Po ukončení svého tahu červi, kteří jsou na ninja laně, zůstanou k němu přivázaní a ti, kteří jsou na bungee lanu, také.";
             strings.strRapidPlay = L"Rychlá hra";
             strings.hintRapidPlay = L"\nOdstraní mnoho průtahů a přestávek pro zrychlení hry.";
+            strings.strFortMode = L"Režim pevností";
+            strings.hintFortMode = L"\nZapne režim pevností.";
             strings.strIndestructibleTerrain = L"Nezničitelný terén";
             strings.hintIndestructibleTerrain = L"Aktivuje nezničitelný terén.\n\nPoznámka: Pečlivě zvaž, na jaké mapě tento cheat použiješ!";
             strings.strInvisibleTerrain = L"Neviditelný terén";
@@ -154,6 +158,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Niedrige Schwer";
             strings.strPersistentRope = L"Fledermaus-Seil";
             strings.strRapidPlay = L"Schnelles Spiel";
+            strings.strFortMode = L"Festungsmodus";
             strings.strIndestructibleTerrain = L"Unzerstörbares Land";
             strings.strInvisibleTerrain = L"Unsichtbares Land";
             strings.strFastCrates = L"Schnelle Kisten";
@@ -195,6 +200,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"After the end of their turns, worms with a Ninja Rope attached will remain attached and those using Bungee will stay on it.";
             strings.strRapidPlay = L"Rapid Play";
             strings.hintRapidPlay = L"\nRemoves lots of delays and pauses to speed up the game.";
+            strings.strFortMode = L"Fort Mode";
+            strings.hintFortMode = L"\nEnables Fort Mode.";
             strings.strIndestructibleTerrain = L"Indestructible Terrain";
             strings.hintIndestructibleTerrain = L"Enables indestructible land.\n\nNote: Be careful which terrain you elect to play on!";
             strings.strInvisibleTerrain = L"Invisible Terrain";
@@ -235,6 +242,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Baja gravedad";
             strings.strPersistentRope = L"Cuerda y puenting siguen enganchados";
             strings.strRapidPlay = L"Juego rápido";
+            strings.strFortMode = L"Modo fortaleza";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
             strings.strFastCrates = L"Cajas rápidas";
@@ -263,6 +271,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Gravedad baja";
             strings.strPersistentRope = L"Cuerda y bungee siguen sujetos";
             strings.strRapidPlay = L"Juego rápido";
+            strings.strFortMode = L"Modo fortaleza";
             strings.strIndestructibleTerrain = L"Terreno indestructible";
             strings.strInvisibleTerrain = L"Terreno invisible";
             strings.strFastCrates = L"Cajas rápidas";
@@ -291,6 +300,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Faible pesanteur";
             strings.strPersistentRope = L"Corde et élastique restent attachés";
             strings.strRapidPlay = L"Partie rapide";
+            strings.strFortMode = L"Mode forteresse";
             strings.strIndestructibleTerrain = L"Terrain indestructible";
             strings.strInvisibleTerrain = L"Terrain invisible";
             strings.strFastCrates = L"Caisses rapides";
@@ -331,6 +341,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Eftir að umferðinni þinni lýkur verða ormar sem eru fastir í Ninjareipi enn fastir, og þeir sem nota Teygjustökk verða enn í því.";
             strings.strRapidPlay = L"Hraðspilun";
             strings.hintRapidPlay = L"\nFjarlægir margar tafir og pásur til að flýta leiknum.";
+            strings.strFortMode = L"Virkjahamur";
+            strings.hintFortMode = L"\nVirkjar virkjaham.";
             strings.strIndestructibleTerrain = L"Óeyðileggjandi landslag";
             strings.hintIndestructibleTerrain = L"Virkjar óeyðileggjandi landslag. Athugið: Farðu varlega þegar þú velur landslag til að spila á!";
             strings.strInvisibleTerrain = L"Ósýnilegt landslag";
@@ -371,6 +383,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Bassa gravità";
             strings.strPersistentRope = L"Corda persistente";
             strings.strRapidPlay = L"Gioco rapido";
+            strings.strFortMode = L"Modalità fortezza";
             strings.strIndestructibleTerrain = L"Terreno indistruttibile";
             strings.strInvisibleTerrain = L"Terreno invisibile";
             strings.strFastCrates = L"Casse veloci";
@@ -399,6 +412,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Minder zwaarte";
             strings.strPersistentRope = L"Touw en bungee blijven vastzitten";
             strings.strRapidPlay = L"Snel spelen";
+            strings.strFortMode = L"Fortmodus";
             strings.strIndestructibleTerrain = L"Onverwoestbaar terrein";
             strings.strInvisibleTerrain = L"Onzichtbaar terrein";
             strings.strFastCrates = L"Snelle kratten";
@@ -439,6 +453,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Po ukończeniu tury, robaki wiszące na Ninja Linie lub Bungee pozostaną na nich zawieszeni.";
             strings.strRapidPlay = L"Szybka Rozgrywka";
             strings.hintRapidPlay = L"\nUsuwa wiele opóźnień oraz przerw, aby przyspieszyć rozgrywkę.";
+            strings.strFortMode = L"Tryb fortów";
+            strings.hintFortMode = L"\nWłącza tryb fortów.";
             strings.strIndestructibleTerrain = L"Niezniszczalny Teren";
             strings.hintIndestructibleTerrain = L"Ustawia niezniszczalny teren.\n\nUwaga: Pamiętaj, aby wybrać odpowiednią planszę!";
             strings.strInvisibleTerrain = L"Niewidzialna Plansza";
@@ -491,6 +507,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Após o fim dos teus turnos, as minhocas com uma Corda Ninja presa permanecerão presas e as que estiverem a utilizar o Bungee permanecerão nele.";
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
+            strings.strFortMode = L"Modo Fortaleza";
+            strings.hintFortMode = L"\nAtiva o Modo Fortaleza.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tem cuidado ao escolher o terreno onde vais jogar!";
             strings.strInvisibleTerrain = L"Terreno Invisível";
@@ -543,6 +561,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Após o fim dos seus turnos, as minhocas com uma Corda Ninja presa permanecerão presas e as que estiverem utilizando o Bungee permanecerão nele.";
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
+            strings.strFortMode = L"Modo Fortaleza";
+            strings.hintFortMode = L"\nAtiva o Modo Fortaleza.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tenha cuidado ao escolher o terreno onde você vai jogar!";
             strings.strInvisibleTerrain = L"Terreno Invisível";
@@ -583,6 +603,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Низк. гравит";
             strings.strPersistentRope = L"Верёвка и банджи остаются закреплёнными";
             strings.strRapidPlay = L"Быстрая игра";
+            strings.strFortMode = L"Режим фортов";
             strings.strIndestructibleTerrain = L"Неразрушимый ландшафт";
             strings.strInvisibleTerrain = L"Невидимый ландшафт";
             strings.strFastCrates = L"Быстрые ящики";
@@ -611,6 +632,7 @@ namespace ExtendedOptions
             strings.strLowGravity = L"Låg Gravitation";
             strings.strPersistentRope = L"Rep och bungy förblir fästa";
             strings.strRapidPlay = L"Snabbt spel";
+            strings.strFortMode = L"Fortläge";
             strings.strIndestructibleTerrain = L"Oförstörbar terräng";
             strings.strInvisibleTerrain = L"Osynlig terräng";
             strings.strFastCrates = L"Snabba lådor";
@@ -651,6 +673,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"回合结束后，使用忍者绳索的虫虫仍会保持悬挂，使用蹦极绳的虫虫也会保持原状。";
             strings.strRapidPlay = L"快速游戏";
             strings.hintRapidPlay = L"减少延迟和停顿时间，加快游戏节奏。";
+            strings.strFortMode = L"堡垒模式";
+            strings.hintFortMode = L"启用堡垒模式。";
             strings.strIndestructibleTerrain = L"地形不可被破坏";
             strings.hintIndestructibleTerrain = L"地形无法被破坏。注意：该功能显著影响游戏策略，请谨慎选择地形！";
             strings.strInvisibleTerrain = L"地图隐形";
