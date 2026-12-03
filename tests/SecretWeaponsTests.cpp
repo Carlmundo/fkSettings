@@ -634,8 +634,17 @@ static void __fastcall NativeDefault(void*, void*)
     ++defaultLoadCalls;
 }
 
+static HWND observedDialog = nullptr;
+static int observedDialogErase = 0;
+static int observedDialogPaint = 0;
+
 static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wParam, LPARAM)
 {
+    if (window == observedDialog)
+    {
+        if (message == WM_ERASEBKGND) ++observedDialogErase;
+        if (message == WM_PAINT) ++observedDialogPaint;
+    }
     if (message == WM_COMMAND && LOWORD(wParam) == 1266 && HIWORD(wParam) == CBN_SELCHANGE &&
         SendMessageW(GetDlgItem(window, 1266), CB_GETCURSEL, 0, 0) == 0)
         SW::LoadDefault(nullptr, nullptr); // The real dropdown's Default path calls the shared loader.
@@ -994,6 +1003,84 @@ static void EditorTests()
             "visible scroll back to top restores positions cleanly");
         RemoveWindowSubclass(editor->panel, spyProc, 2);
         RemoveWindowSubclass(interiorSlider, spyProc, 2);
+        // Verify native weapon page creation hides the page during init, adds WS_CLIPCHILDREN,
+        // and leaves unrelated CFormView callers untouched.
+        static DWORD capturedCreateStyle = 0;
+        static HWND capturedCreateParent = nullptr;
+        static HWND switchOldPage = nullptr;
+        static HWND switchNewPage = nullptr;
+        static void* switchNewObj = nullptr;
+        struct LocalHooks {
+            static BOOL __fastcall FakeCreate(void* pageObj, void*, LPCSTR, LPCSTR, DWORD style, const RECT* rect, void*, UINT, void*)
+            {
+                capturedCreateStyle = style;
+                HWND created = CreateWindowW(L"STATIC", L"", style, rect->left, rect->top,
+                    rect->right - rect->left, rect->bottom - rect->top, capturedCreateParent, nullptr, nullptr, nullptr);
+                *reinterpret_cast<HWND*>(static_cast<BYTE*>(pageObj) + 0x1c) = created;
+                return created != nullptr;
+            }
+            static void __fastcall FakeSwitch(void* obj, void*)
+            {
+                *reinterpret_cast<void**>(static_cast<BYTE*>(obj) + 0xa4 + 1 * 4) = switchNewObj;
+                ShowWindow(switchOldPage, SW_HIDE);
+                ShowWindow(switchNewPage, SW_SHOW);
+                *reinterpret_cast<int*>(static_cast<BYTE*>(obj) + 0x9c) = 1;
+            }
+        };
+        capturedCreateStyle = 0;
+        capturedCreateParent = window;
+        const auto savedCreate = SW::originalCreateFormView;
+        SW::originalCreateFormView = reinterpret_cast<SW::CreateFormView>(LocalHooks::FakeCreate);
+        std::array<BYTE, 0x30> nativeObjA{}, nativeObjB{};
+        const RECT pageRect{ 170, 10, 530, 270 };
+        Check(SW::CreateNativePageForCaller(nativeObjA.data(), nullptr, nullptr, WS_CHILD | WS_VISIBLE,
+            &pageRect, nullptr, 4901, nullptr, SW::image + 0x2fb8f) != FALSE, "create native weapon page");
+        HWND createdNative = SW::ObjectWindow(nativeObjA.data());
+        Check((capturedCreateStyle & WS_VISIBLE) == 0 && (GetWindowLongW(createdNative, GWL_STYLE) & WS_VISIBLE) == 0 &&
+            (GetWindowLongW(createdNative, GWL_STYLE) & WS_CLIPCHILDREN) != 0,
+            "native weapon pages are created hidden with WS_CLIPCHILDREN");
+        Check(SW::CreateNativePageForCaller(nativeObjB.data(), nullptr, nullptr, WS_CHILD | WS_VISIBLE,
+            &pageRect, nullptr, 154, nullptr, SW::image + 0x57d20) != FALSE, "create unrelated form view");
+        HWND createdOther = SW::ObjectWindow(nativeObjB.data());
+        Check((capturedCreateStyle & WS_VISIBLE) != 0 && (GetWindowLongW(createdOther, GWL_STYLE) & WS_VISIBLE) != 0 &&
+            (GetWindowLongW(createdOther, GWL_STYLE) & WS_CLIPCHILDREN) == 0,
+            "unrelated CFormView callers keep their original visibility and style");
+        DestroyWindow(createdOther);
+        // Verify switching between two native weapons suppresses Dialog 200 and enclosing-frame erases.
+        HWND frameControl = GetDlgItem(window, 1004);
+        PaintSpy frameSpy{}, newPageSpy{};
+        Check(SetWindowSubclass(frameControl, spyProc, 3, reinterpret_cast<DWORD_PTR>(&frameSpy)) != FALSE &&
+            SetWindowSubclass(createdNative, spyProc, 3, reinterpret_cast<DWORD_PTR>(&newPageSpy)) != FALSE,
+            "install native-switch repaint spies");
+        SendMessageW(list, LB_SETCURSEL, 0, 0);
+        SW::SelectWeapon(object.data(), nullptr);
+        pump();
+        observedDialog = window;
+        observedDialogErase = observedDialogPaint = 0;
+        frameSpy = newPageSpy = {};
+        switchOldPage = page;
+        switchNewPage = createdNative;
+        switchNewObj = nativeObjA.data();
+        const auto savedSelect = SW::originalSelect;
+        SW::originalSelect = reinterpret_cast<SW::Select>(LocalHooks::FakeSwitch);
+        SendMessageW(list, LB_SETCURSEL, 1, 0);
+        SW::SelectWeapon(object.data(), nullptr);
+        pump();
+        observedDialog = nullptr;
+        Check(observedDialogErase == 0 && observedDialogPaint == 0 && frameSpy.erase == 0 && frameSpy.paint == 0,
+            "native weapon switch does not erase Dialog 200 wallpaper or enclosing frame");
+        Check(newPageSpy.erase == 1 && newPageSpy.paint == 1,
+            "newly selected native weapon page paints cleanly in one pass");
+        SW::originalSelect = savedSelect;
+        SW::originalCreateFormView = savedCreate;
+        RemoveWindowSubclass(createdNative, spyProc, 3);
+        RemoveWindowSubclass(frameControl, spyProc, 3);
+        *reinterpret_cast<void**>(object.data() + 0xa4 + 1 * 4) = nullptr;
+        *reinterpret_cast<int*>(object.data() + 0x9c) = 0;
+        DestroyWindow(createdNative);
+        editor->nativeSelection = 0;
+        SendMessageW(list, LB_SETCURSEL, 38, 0);
+        SW::SelectWeapon(object.data(), nullptr);
     }
     Check((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
         (GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT),
@@ -1108,6 +1195,8 @@ static void FrontendHookTests(const char* path)
     memcpy(before.data(), frontend + 0x975b0, before.size());
     std::array<BYTE, 9> defaultBefore{};
     memcpy(defaultBefore.data(), frontend + 0x1e698, defaultBefore.size());
+    std::array<BYTE, 13> createFormBefore{};
+    memcpy(createFormBefore.data(), frontend + 0xce9ac, createFormBefore.size());
     const std::array<size_t, 4> networkSites{ 0x1e29a, 0x1e3c4, 0x39e41, 0x3975e };
     std::array<std::array<BYTE, 10>, 4> networkBefore{};
     for (size_t i = 0; i < networkSites.size(); ++i)
@@ -1138,6 +1227,8 @@ static void FrontendHookTests(const char* path)
     Check(memcmp(before.data(), frontend + 0x975b0, before.size()) != 0, "native write detour enabled");
     Check(memcmp(defaultBefore.data(), frontend + 0x1e698, defaultBefore.size()) != 0,
         "shared Default loader used by both scheme dropdowns is hooked");
+    Check(memcmp(createFormBefore.data(), frontend + 0xce9ac, createFormBefore.size()) != 0,
+        "native weapon page CFormView::Create detour enabled");
     Check(MH_Uninitialize() == MH_OK, "remove test hooks");
     for (size_t i = 0; i < networkSites.size(); ++i)
         Check(memcmp(networkBefore[i].data(), frontend + networkSites[i], networkBefore[i].size()) == 0,
@@ -1145,10 +1236,12 @@ static void FrontendHookTests(const char* path)
     Check(memcmp(before.data(), frontend + 0x975b0, before.size()) == 0, "native code restored after hook test");
     Check(memcmp(defaultBefore.data(), frontend + 0x1e698, defaultBefore.size()) == 0,
         "shared Default loader restored after hook test");
+    Check(memcmp(createFormBefore.data(), frontend + 0xce9ac, createFormBefore.size()) == 0,
+        "CFormView::Create native code restored after hook test");
     UnmapViewOfFile(frontend);
     CloseHandle(mapping);
     CloseHandle(file);
-    puts("PASS: all eleven MinHook detours install and restore on a non-running mapping of the supplied frontend");
+    puts("PASS: all twelve MinHook detours install and restore on a non-running mapping of the supplied frontend");
 }
 
 int main(int argc, char** argv)

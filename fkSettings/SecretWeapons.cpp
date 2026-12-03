@@ -2,6 +2,7 @@
 typedef struct IUnknown IUnknown;
 #include <Windows.h>
 #include <commctrl.h>
+#include <intrin.h>
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -68,6 +69,7 @@ namespace
     using Selection = int (__thiscall*)(void*);
     using PrepareStocks = void (__thiscall*)(void*, int);
     using LoadNativeString = BOOL (__thiscall*)(void*, UINT);
+    using CreateFormView = BOOL (__thiscall*)(void*, LPCSTR, LPCSTR, DWORD, const RECT*, void*, UINT, void*);
     Read originalRead = nullptr;
     Write originalWrite = nullptr;
     Init originalInit = nullptr;
@@ -76,6 +78,7 @@ namespace
     Selection originalSelection = nullptr;
     PrepareStocks originalPrepareStocks = nullptr;
     LoadNativeString loadNativeString = nullptr;
+    CreateFormView originalCreateFormView = nullptr;
 
     struct Editor
     {
@@ -96,6 +99,7 @@ namespace
         size_t layoutWeapon = SecretWeaponCount;
         int nativeSelection = 0;
         bool secretSelected = false;
+        bool switchingPage = false;
         size_t secretIndex = 0;
         std::vector<HWND> navigationParents;
     };
@@ -375,7 +379,7 @@ namespace
         {
             SendMessageW(editor.panel, WM_SETREDRAW, TRUE, 0);
             RedrawWindow(editor.panel, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
         }
     }
 
@@ -408,14 +412,76 @@ namespace
         RefreshProperties(editor);
     }
 
-    void ShowNativePage(Editor& editor, bool show)
+    struct SwitchGuard
+    {
+        bool& flag;
+        bool previous;
+        explicit SwitchGuard(bool& value) : flag(value), previous(value) { flag = true; }
+        ~SwitchGuard() { flag = previous; }
+    };
+
+    HWND ActiveNativePage(const Editor& editor)
     {
         const int index = *reinterpret_cast<int*>(static_cast<BYTE*>(editor.object) + 0x9c);
         if (index < 0 || index >= NativeWeaponCount)
-            return;
+            return nullptr;
         auto page = *reinterpret_cast<void**>(static_cast<BYTE*>(editor.object) + 0xa4 + index * 4);
-        if (page && IsWindow(ObjectWindow(page)))
-            ShowWindow(ObjectWindow(page), show ? SW_SHOW : SW_HIDE);
+        return page ? ObjectWindow(page) : nullptr;
+    }
+
+    void ShowNativePage(Editor& editor, bool show)
+    {
+        HWND page = ActiveNativePage(editor);
+        if (page && IsWindow(page))
+            ShowWindow(page, show ? SW_SHOW : SW_HIDE);
+    }
+
+    void PresentPage(HWND dialog, HWND page)
+    {
+        if (!IsWindow(dialog) || !IsWindow(page) || !IsWindowVisible(page))
+            return;
+        RECT screenRect{};
+        if (!GetWindowRect(page, &screenRect))
+            return;
+        RECT dialogRect = screenRect;
+        MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&dialogRect), 2);
+        ValidateRect(dialog, &dialogRect);
+        for (HWND sibling = GetWindow(dialog, GW_CHILD); sibling; sibling = GetWindow(sibling, GW_HWNDNEXT))
+        {
+            if (sibling == page || !IsWindowVisible(sibling))
+                continue;
+            RECT siblingRect{}, overlap{};
+            if (!GetWindowRect(sibling, &siblingRect) || !IntersectRect(&overlap, &siblingRect, &screenRect))
+                continue;
+            MapWindowPoints(nullptr, sibling, reinterpret_cast<POINT*>(&overlap), 2);
+            ValidateRect(sibling, &overlap);
+        }
+        RedrawWindow(page, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    }
+
+    BOOL CreateNativePageForCaller(void* object, LPCSTR className, LPCSTR windowName,
+        DWORD style, const RECT* rect, void* parent, UINT id, void* context, const void* caller)
+    {
+        const bool nativeWeaponPage = caller == image + 0x2fb8f;
+        if (nativeWeaponPage)
+            style &= ~WS_VISIBLE;
+        const BOOL created = originalCreateFormView(object, className, windowName,
+            style, rect, parent, id, context);
+        if (created && nativeWeaponPage)
+        {
+            HWND page = ObjectWindow(object);
+            if (IsWindow(page))
+                SetWindowLongPtrW(page, GWL_STYLE, GetWindowLongPtrW(page, GWL_STYLE) | WS_CLIPCHILDREN);
+        }
+        return created;
+    }
+
+    BOOL __fastcall CreateNativePage(void* object, void*, LPCSTR className, LPCSTR windowName,
+        DWORD style, const RECT* rect, void* parent, UINT id, void* context)
+    {
+        return CreateNativePageForCaller(object, className, windowName,
+            style, rect, parent, id, context, _ReturnAddress());
     }
 
     void RefreshEditors()
@@ -530,6 +596,21 @@ namespace
         UINT_PTR subclassId, DWORD_PTR reference)
     {
         auto editor = reinterpret_cast<Editor*>(reference);
+        if (message == WM_ERASEBKGND && editor->switchingPage)
+        {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            RECT clip{}, pageRect{};
+            if (GetWindowRect(editor->panel, &pageRect))
+            {
+                MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&pageRect), 2);
+                const int box = GetClipBox(dc, &clip);
+                if (box != ERROR &&
+                    clip.left >= pageRect.left && clip.top >= pageRect.top &&
+                    clip.right <= pageRect.right && clip.bottom <= pageRect.bottom)
+                    return 1;
+                ExcludeClipRect(dc, pageRect.left, pageRect.top, pageRect.right, pageRect.bottom);
+            }
+        }
         if (message == WM_CTLCOLORSTATIC && reinterpret_cast<HWND>(lParam) == editor->panel)
         {
             SetBkColor(reinterpret_cast<HDC>(wParam), GetSysColor(COLOR_BTNFACE));
@@ -733,7 +814,9 @@ namespace
         const int index = static_cast<int>(SendMessageW(editor->list, LB_GETCURSEL, 0, 0));
         if (IsSecretSelection(index))
         {
-            if (!editor->secretSelected)
+            SwitchGuard switching(editor->switchingPage);
+            const bool wasSecret = editor->secretSelected;
+            if (!wasSecret)
             {
                 // Keep the native handler's last valid page selection intact.
                 originalSelect(object);
@@ -742,20 +825,31 @@ namespace
             editor->secretSelected = true;
             editor->secretIndex = index - NativeWeaponCount;
             Refresh(*editor);
-            ShowWindow(editor->panel, SW_SHOW);
+            if (!wasSecret)
+            {
+                ShowWindow(editor->panel, SW_SHOW);
+                PresentPage(editor->window, editor->panel);
+            }
             return;
         }
-        if (editor->secretSelected)
+        SwitchGuard switching(editor->switchingPage);
+        const bool wasSecret = editor->secretSelected;
+        const bool returningToSameNative = wasSecret && index == editor->nativeSelection;
+        if (wasSecret)
         {
             editor->secretSelected = false;
             if (IsChild(editor->panel, GetFocus()))
                 SetFocus(editor->list);
             ShowWindow(editor->panel, SW_HIDE);
-            ShowNativePage(*editor, true);
+            if (returningToSameNative)
+                ShowNativePage(*editor, true);
         }
+        const bool nativeChanged = index >= 0 && index < NativeWeaponCount && index != editor->nativeSelection;
         if (index >= 0 && index < NativeWeaponCount)
             editor->nativeSelection = index;
         originalSelect(object);
+        if (wasSecret || nativeChanged)
+            PresentPage(editor->window, ActiveNativePage(*editor));
     }
 
     void __fastcall LoadDefault(void* object, void*)
@@ -995,8 +1089,10 @@ bool InstallInImage(BYTE* frontendImage)
         { 0x97bd0, "\x56\x8b\x74\x24\x14\x57\x56\xe8\x54\x6b\x00\x00", 12, reinterpret_cast<void*>(ReadFile), reinterpret_cast<void**>(&originalRead) },
         { 0x975b0, "\x56\x8b\x74\x24\x14\x57\x56\xe8\x74\x71\x00\x00", 12, reinterpret_cast<void*>(WriteFile), reinterpret_cast<void**>(&originalWrite) },
         { 0x2882f, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(PrepareWeaponStocks), reinterpret_cast<void**>(&originalPrepareStocks) },
+        { 0xce9ac, "\x55\x8b\xec\x83\xec\x40\x8b\x45\x20\x53\x56\x8b\xf1", 13, reinterpret_cast<void*>(CreateNativePage), reinterpret_cast<void**>(&originalCreateFormView) },
     };
-    if (memcmp(image + 0xc5b02, "\x55\x8b\xec\x81\xec\x04\x01\x00\x00", 9) != 0)
+    if (memcmp(image + 0xc5b02, "\x55\x8b\xec\x81\xec\x04\x01\x00\x00", 9) != 0 ||
+        memcmp(image + 0x2fb7e, "\x68\x00\x00\x00\x50\x6a\x00\x6a\x00\x8b\x4d\xa0\xe8\x1d\xee\x09\x00", 17) != 0)
         return false;
     // Check every site before creating any hook; addresses are relative to this executable.
     for (const auto& hook : hooks)
