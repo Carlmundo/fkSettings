@@ -345,8 +345,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Eftir að umferðinni þinni lýkur verða ormar sem eru fastir í Ninjareipi enn fastir, og þeir sem nota Teygjustökk verða enn í því.";
             strings.strRapidPlay = L"Hraðspilun";
             strings.hintRapidPlay = L"\nFjarlægir margar tafir og pásur til að flýta leiknum.";
-            strings.strFortMode = L"Virkjahamur";
-            strings.hintFortMode = L"\n2 lið eða bandalög eru aðskilin á gagnstæðum hliðum.";
+            strings.strFortMode = L"Borgarhamur";
+            strings.hintFortMode = L"\nTveir hópar eða bandalög eru aðskildir á gagnstæðum hliðum.";
             strings.strIndestructibleTerrain = L"Óeyðileggjandi landslag";
             strings.hintIndestructibleTerrain = L"Virkjar óeyðileggjandi landslag. Athugið: Farðu varlega þegar þú velur landslag til að spila á!";
             strings.strInvisibleTerrain = L"Ósýnilegt landslag";
@@ -513,7 +513,7 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Após o fim dos teus turnos, as minhocas com uma Corda Ninja presa permanecerão presas e as que estiverem a utilizar o Bungee permanecerão nele.";
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
-            strings.strFortMode = L"Modo Forte";
+            strings.strFortMode = L"Modo Fortaleza";
             strings.hintFortMode = L"\n2 equipas ou alianças estão separadas em lados opostos.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tem cuidado ao escolher o terreno onde vais jogar!";
@@ -567,7 +567,7 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"Após o fim dos seus turnos, as minhocas com uma Corda Ninja presa permanecerão presas e as que estiverem utilizando o Bungee permanecerão nele.";
             strings.strRapidPlay = L"Jogo Rápido";
             strings.hintRapidPlay = L"\nRemove muitos atrasos e pausas para acelerar o jogo.";
-            strings.strFortMode = L"Modo Forte";
+            strings.strFortMode = L"Modo Fortaleza";
             strings.hintFortMode = L"\n2 equipas ou alianças estão separadas em lados opostos.";
             strings.strIndestructibleTerrain = L"Terreno Indestrutível";
             strings.hintIndestructibleTerrain = L"Ativa o terreno indestrutível.\n\nNota: Tenha cuidado ao escolher o terreno onde você vai jogar!";

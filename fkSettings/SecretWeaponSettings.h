@@ -4,13 +4,13 @@
 #include <cstdint>
 
 // Wire contract shared with fkSettings. No padding, tags or stock bytes in
-// this block: its 70 bytes start at extended.dat offset 0x20, after Fort Mode at 0x1F.
+// this block: its 71 bytes start at extended.dat offset 0x20, after Fort Mode at 0x1F.
 namespace SecretWeaponSettings
 {
     enum Property { Damage, Delay, Retreat, Remembered, CrateAmmo, CrateWeight,
         BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, None };
     constexpr size_t WeaponCount = 8;
-    constexpr size_t ByteCount = 70;
+    constexpr size_t ByteCount = 71;
     constexpr size_t FileOffset = 32;
     constexpr size_t FileSize = FileOffset + ByteCount;
     using Bytes = std::array<uint8_t, ByteCount>;
@@ -19,18 +19,18 @@ namespace SecretWeaponSettings
         int id;
         size_t offset;
         size_t count;
-        Property properties[12];
+        Property properties[13];
     };
     // Properties are stored and displayed in this same top-to-bottom order.
     constexpr Weapon Weapons[WeaponCount] = {
-        {35, 0,12, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, ClusterCount, ClusterPower, ClusterAngle, ClusterDamage}},
-        {36,12, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {39,20, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {40,28, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {43,36, 9, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, OverrideFuse}},
-        {44,45, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {47,53, 6, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, LandSinkRate}},
-        {48,59, 9, {Delay, Retreat, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, HomingDelay, HomingTime}}
+        {35, 0,13, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, ClusterCount, ClusterPower, ClusterAngle, ClusterDamage, OverrideFuse}},
+        {36,13, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
+        {39,21, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
+        {40,29, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
+        {43,37, 9, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, OverrideFuse}},
+        {44,46, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
+        {47,54, 6, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, LandSinkRate}},
+        {48,60, 9, {Delay, Retreat, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, HomingDelay, HomingTime}}
     };
     constexpr size_t Width(Property property)
     {
@@ -52,7 +52,7 @@ namespace SecretWeaponSettings
         }
         return offset == ByteCount;
     }
-    static_assert(Contiguous(), "Weapon groups must occupy exactly seventy consecutive bytes");
+    static_assert(Contiguous(), "Weapon groups must occupy exactly seventy-one consecutive bytes");
     inline int Decode(Property property, uint8_t value)
     {
         return property == Retreat
@@ -75,7 +75,8 @@ namespace SecretWeaponSettings
     {
         return property == OverrideFuse ? 30 : Width(property) == 2 ? 10000 :
             property == Remembered ? 1 : property == Retreat ? 60 :
-            property == ExplosionBias || property == Delay || property == CrateAmmo || property == CrateWeight ? 100 : 255;
+            property == Delay || property == CrateAmmo ? 99 :
+            property == ExplosionBias || property == CrateWeight ? 100 : 255;
     }
     inline int Default(int id, Property property)
     {
@@ -92,7 +93,7 @@ namespace SecretWeaponSettings
         case ClusterDamage: return 60;
         case ClusterPower: return 35;
         case ClusterAngle: return 60;
-        case OverrideFuse: return 20;
+        case OverrideFuse: return id == 35 ? 10 : 20;
         case HomingDelay: return 100;
         case HomingTime: return 9900;
         case LandSinkRate: return 64;

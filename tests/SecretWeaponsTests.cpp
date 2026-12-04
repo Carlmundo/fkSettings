@@ -96,13 +96,15 @@ static void SchemeTests()
             SW::secretStocks[i] = (stock + i) % 100;
         const auto stocks = SW::secretStocks;
         Check(SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "save payload");
-        Check(ftell(stream) == 0x1532, "extension file length");
+        Check(ftell(stream) == 0x1533, "extension file length");
         fflush(stream);
         fseek(stream, 0x14e0, SEEK_SET);
-        std::array<BYTE, 82> trailer{};
+        std::array<BYTE, 83> trailer{};
         Check(fread(trailer.data(), 1, trailer.size(), stream) == trailer.size(), "read saved trailer");
         Check(memcmp(trailer.data(), "PLUS", 4) == 0, "PLUS signature at native payload end");
-        const size_t groupOffsets[]{0,13,22,31,40,50,59,66};
+        const size_t groupOffsets[]{0,14,23,32,41,51,60,67};
+        Check(trailer[17] == SW::Settings::Get(SW::secretProperties,0,SW::Settings::OverrideFuse),
+            "Salvation Army fuse occupies 0x14F1 immediately after Cluster damage");
         for (size_t i = 0; i < stocks.size(); ++i)
         {
             const size_t offset = 4 + groupOffsets[i];
@@ -129,7 +131,7 @@ static void SchemeTests()
         extension.values=SW::EncodeSchemeValues(savedStocks,SW::Settings::Defaults());
         if (malformed == 1) extension.magic[0] = 'X';
         if (malformed == 2) extension.values.front() = 100;
-        if (malformed == 3) extension.values[66] = 100;
+        if (malformed == 3) extension.values[67] = 100;
         if (malformed >= 1 && malformed <= 4)
             fwrite(&extension, 1, malformed == 4 ? 8 : sizeof(extension), stream);
         fflush(stream);
@@ -359,7 +361,7 @@ static void PartialSchemeTests()
     std::vector<BYTE> bytes(sizeof(extension)+3,0xA5);
     memcpy(bytes.data(),&extension,sizeof(extension));
     const auto defaults=S::Defaults();
-    const size_t groupOffsets[]{0,13,22,31,40,50,59,66};
+    const size_t groupOffsets[]{0,14,23,32,41,51,60,67};
     for(size_t length=0;length<=bytes.size();++length)
     {
         FILE* file=nullptr;
@@ -421,7 +423,7 @@ static void PartialSchemeTests()
             FILE* upgraded=nullptr; Check(tmpfile_s(&upgraded)==0 && upgraded,"open upgraded scheme fixture");
             fwrite(header,1,sizeof(header),upgraded);
             SW::WriteFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded);
-            Check(ftell(upgraded)==5426,"saving 1.7.1 scheme upgrades to current compact size");
+            Check(ftell(upgraded)==5427,"saving 1.7.1 scheme upgrades to current compact size");
             fseek(upgraded,sizeof(header),SEEK_SET);
             SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
             SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded); fclose(upgraded);
@@ -500,8 +502,11 @@ static void PropertyTests()
 {
     namespace S = SW::Settings;
     const auto pattern = PropertyPattern();
-    Check(S::Valid(pattern) && pattern.size() == 70 && S::FileOffset == 0x20 && S::FileSize == 102, "property ranges and exact grouped contract");
-    const size_t offsets[]{0,12,20,28,36,45,53,59};
+    Check(S::Valid(pattern) && pattern.size() == 71 && S::FileOffset == 0x20 && S::FileSize == 103, "property ranges and exact grouped contract");
+    const size_t offsets[]{0,13,21,29,37,46,54,60};
+    Check(S::Weapons[0].count==13 && S::Weapons[0].properties[11]==S::ClusterDamage &&
+        S::Weapons[0].properties[12]==S::OverrideFuse && S::Default(35,S::OverrideFuse)==10 &&
+        S::Default(43,S::OverrideFuse)==20,"Salvation Army fuse follows cluster settings with its own native default");
     for (size_t i=0; i<S::WeaponCount; ++i)
         Check(S::Weapons[i].offset == offsets[i], "independent weapon-group byte offsets");
     FILE* file=nullptr;
@@ -531,9 +536,9 @@ static void PropertyTests()
     Check(S::Weapons[6].properties[S::Weapons[6].count-1]==S::LandSinkRate &&
         S::Minimum(S::LandSinkRate)==0 && S::Maximum(S::LandSinkRate)==255 && S::Default(47,S::LandSinkRate)==64,
         "Nuclear Bomb land sink rate is its last attribute with the full byte range and native default");
-    Check(S::Maximum(S::Delay)==100 && S::Maximum(S::CrateAmmo)==100 && S::Maximum(S::CrateWeight)==100 &&
+    Check(S::Maximum(S::Delay)==99 && S::Maximum(S::CrateAmmo)==99 && S::Maximum(S::CrateWeight)==100 &&
         S::Maximum(S::Retreat)==60 && S::Minimum(S::ExplosionBias)==0,"requested vanilla value limits");
-    puts("PASS: all 70 property bytes, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
+    puts("PASS: all 71 property bytes, Salvation Army fuse, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
 }
 
 static int nativeSelectCalls = 0;
@@ -829,6 +834,14 @@ static void EditorTests()
         Check(editor->secretIndex == i && SW::GetSelection(listObject.data(), nullptr) == 0,
             "each secret maps safely to last native page");
         const auto& definition=SW::Settings::Weapons[i];
+        if(i==0)
+        {
+            Check(SendMessageW(editor->propertyControls[SW::Settings::OverrideFuse],TBM_GETPOS,0,0)==10,
+                "Salvation Army initially displays its native ten-second fuse");
+            Check(boundsInPanel(editor->propertyControls[SW::Settings::OverrideFuse]).top>
+                boundsInPanel(editor->propertyControls[SW::Settings::ClusterDamage]).top,
+                "Salvation Army Override fuse appears immediately after the cluster attributes");
+        }
         HWND previousProperty=editor->slider;
         for(size_t field=0;field<definition.count;++field)
         {

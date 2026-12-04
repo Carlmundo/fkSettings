@@ -102,9 +102,9 @@ static void LanguageTests(const char* path)
         { "zh-Hans", L"\u6c34\u4e2d\u7ef5\u7f8a", L"\u7fa4\u53d1\u6b66\u5668", L"\u6269\u5c55\u9009\u9879", true },
     };
     const std::pair<const char*, const wchar_t*> fortTranslations[] = {
-        { "cs", L"Re\u017eim pevnost\u00ed" }, { "de", L"Fort Modus" }, { "en", L"Fort Mode" },
+        { "cs", L"M\u00f3d pevnost\u00ed" }, { "de", L"Fort Modus" }, { "en", L"Fort Mode" },
         { "es", L"Modo Fortines" }, { "es-419", L"Modo Fortines" }, { "fr", L"Mode forteresse" },
-        { "is", L"Virkjahamur" }, { "it", L"Modalit\u00e0 fortezza" }, { "nl", L"Fortmodus" },
+        { "is", L"Borgarhamur" }, { "it", L"Modalit\u00e0 fortezza" }, { "nl", L"Fortmodus" },
         { "pl", L"Tryb Fortyfikacji" }, { "pt", L"Modo Fortaleza" }, { "pt-br", L"Modo Fortaleza" },
         { "ru", L"\u0420\u0435\u0436\u0438\u043c \u00ab\u0417\u0430\u043c\u043e\u043a\u00bb" },
         { "sv", L"Fortl\u00e4ge" }, { "zh-Hans", L"\u8981\u585e\u6a21\u5f0f" },
@@ -307,8 +307,8 @@ static void LaunchTests()
             "Fort Mode occupies exactly extended.dat byte 0x1F");
         SW::Settings::Bytes properties;
         Check(Read(properties.data(),1,properties.size(),sidecar)==properties.size() && properties==SW::Properties(),
-            "seventy weapon-group bytes follow Fort Mode in frontend order");
-        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==102, "sidecar byte order and exact length");
+            "seventy-one weapon-group bytes follow Fort Mode in frontend order");
+        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==103, "sidecar byte order and exact length");
         fclose(sidecar);
         auto native = static_cast<FILE*>(Open(gamePath, "rb"));
         std::vector<BYTE> restored(0xcd4);
@@ -333,7 +333,7 @@ static void LaunchTests()
     Check(GetFileAttributesA("Release/extended-options-launch/extended.dat.tmp") == INVALID_FILE_ATTRIBUTES,
         "failed sidecar leaves no partial file");
     RemoveDirectoryA(sidecarPath);
-    puts("PASS: 102-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
+    puts("PASS: 103-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
 }
 
 static std::vector<BYTE> sent;

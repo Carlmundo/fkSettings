@@ -920,8 +920,8 @@ namespace
     };
     #pragma pack(pop)
     static_assert(sizeof(SchemeExtension171) == 36, "1.7.1 is PLUS and eight stock DWORDs");
-    static_assert(sizeof(SchemeExtension) == 82, "Current .wep is PLUS and 78 grouped value bytes");
-    static_assert(sizeof(NetworkExtension) == 106, "Lobby extension preserves its existing wire layout");
+    static_assert(sizeof(SchemeExtension) == 83, "Current .wep is PLUS and 79 grouped value bytes");
+    static_assert(sizeof(NetworkExtension) == 107, "Lobby extension carries stocks and all weapon properties");
 
     bool ValidNetworkExtension(const NetworkExtension& extension)
     {
