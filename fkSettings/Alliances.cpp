@@ -172,11 +172,15 @@ namespace
 
     bool UpdateMatchScores(BYTE* game, int status, const std::vector<MatchTeam>& teams)
     {
-        if (!game || status != 3 || teams.size() < 2 || teams.size() > 6 || game[0x483] != teams.size()) return false;
+        if (!game || status != 3 || teams.size() < 2 || teams.size() > 6) return false;
+        const size_t count = game[0x483];
+        // A network departure removes and compacts teams after launch. Match
+        // the remaining subset by name against the frozen launch snapshot.
+        if (count < 1 || count > teams.size()) return false;
         std::array<size_t, 6> matches{};
         unsigned seen = 0;
         BYTE winner = 0;
-        for (size_t row = 0; row < teams.size(); ++row)
+        for (size_t row = 0; row < count; ++row)
         {
             const char* name = reinterpret_cast<const char*>(game + 0x486 + row * 0x108);
             if (!*name || !memchr(name, 0, 17)) return false;
@@ -195,7 +199,7 @@ namespace
             winner = team->colour;
         }
         if (!winner) return false;
-        for (size_t row = 0; row < teams.size(); ++row)
+        for (size_t row = 0; row < count; ++row)
         {
             const auto& team = teams[matches[row]];
             game[0x485 + row * 0x108] = static_cast<BYTE>(team.wins + (team.colour == winner ? 1 : 0));
@@ -221,7 +225,9 @@ namespace
         if (!results || teams.size() < 2 || teams.size() > 6) return false;
         const int count = *reinterpret_cast<const int*>(results + 4);
         // The native routine awards wins only for a completed round (status 3).
-        if (count != static_cast<int>(teams.size()) || *reinterpret_cast<const int*>(results + 0x1c) != 3)
+        // Results can contain only the teams left after a network departure.
+        // Both result tables must still describe the same validated subset.
+        if (count < 1 || count > static_cast<int>(teams.size()) || *reinterpret_cast<const int*>(results + 0x1c) != 3)
             return false;
         std::array<BYTE, 6> colours{};
         std::array<int, 6> totalRows{};

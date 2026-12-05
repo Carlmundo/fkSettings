@@ -518,6 +518,125 @@ static void OnlineScoreSeriesTests(BYTE* image, void* lobby, const char* gamePat
     }
     puts("PASS: three online alliances retain matching live/statistics scores over four rounds and finish together");
 }
+static void OnlineDisconnectScoreTests(BYTE* image, void* lobby, const char* gamePath)
+{
+    const BYTE previous = image[0x1ec5a], ret = 0xc3;
+    Patch(image + 0x1ec5a, &ret, 1);
+    nativeScoreBlock = image + 0x1ec32;
+    const auto originalRead = AC::originalReadResults;
+    AC::originalReadResults = reinterpret_cast<AC::NativeReadResults>(ReadNativeFixture);
+    const auto read = reinterpret_cast<AC::NativeReadResults>(image + 0x254a);
+    const auto award = reinterpret_cast<OA::NativeVoid>(image + 0x2180);
+    using RemovePlayer = int (__thiscall*)(void*, const char*);
+    using Merge = void (__thiscall*)(void*, const void*);
+    const auto removePlayer = reinterpret_cast<RemovePlayer>(image + 0x27e14);
+    const auto merge = reinterpret_cast<Merge>(image + 0x2e220);
+    for (int departed : { 1, 2 })
+    {
+        FillOnlineGame(); LocalPlayer(HostId);
+        for (int slot = 0; slot < 6; ++slot) OnlineGame()[0x485 + slot * 0x108] = static_cast<BYTE>(slot / 2);
+        ON::Lobby(lobby, true, false, true);
+        for (int team = 0; team < 6; ++team) ON::session.teams[team].colour = static_cast<BYTE>(team / 2 + 1);
+        NativeOnlineShuffle(image, 0x35932);
+        NativeOnlineCall(image, 0x35941, gamePath);
+        Check(AC::launchedTeams.size() == 6, "disconnect regression starts with three players and two allied teams each");
+
+        // Exercise native departure and compaction, retaining the six-team
+        // launch snapshot while both frontend tables shrink to four teams.
+        Check(removePlayer(OnlineGame(), OnlineAddresses[departed]) == 0 && OnlineGame()[0x483] == 4,
+            "native disconnect removes both teams belonging to the departing player");
+        ON::SyncHost();
+        Check(ON::session.teams.size() == 4 && AC::launchedTeams.size() == 6,
+            "lobby removal preserves the original scoring snapshot");
+        const int winningPlayer = departed == 1 ? 2 : 1;
+        const char* survivor = OnlineNames[winningPlayer * 2];
+        std::vector<BYTE> controller(0x31948);
+        BYTE* game = controller.data() + 0x30c58;
+        memcpy(game, OnlineGame(), 0xcf0);
+        *reinterpret_cast<int*>(controller.data() + 0xfa2c) = 3;
+        for (int row = 0; row < 4; ++row)
+            if (!strcmp(reinterpret_cast<const char*>(game + 0x486 + row * 0x108), survivor)) nativeWinningRow = row;
+        nativeReadResult = 0;
+        Check(read(controller.data()) == 0, "hooked result reader succeeds after a disconnect");
+
+        ResultsFixture result, accumulated;
+        result.bytes.fill(0); result.Field(4) = 4; result.Field(0x1c) = 3;
+        accumulated.bytes.fill(0); accumulated.Field(4) = 6;
+        for (int row = 0; row < 6; ++row)
+        {
+            accumulated.SetName(0x68c + row * 0x644, OnlineNames[5 - row]);
+            accumulated.Field(0x60 + row * 0x644) = (5 - row) / 2;
+        }
+        for (int row = 0; row < 4; ++row)
+        {
+            const char* name = reinterpret_cast<const char*>(game + 0x486 + row * 0x108);
+            result.SetName(0x2c24 + row * 0x644, name);
+            result.SetName(0x68c + (3 - row) * 0x644, name);
+            if (!strcmp(name, survivor)) result.Field(0x2bb8 + row * 0x644) = 100;
+        }
+        award(result.bytes.data());
+        result.CheckWins({ OnlineNames[winningPlayer * 2], OnlineNames[winningPlayer * 2 + 1] });
+        const auto once = result.bytes;
+        Check(AC::AwardWinningAlliance(result.bytes.data(), AC::launchedTeams) && result.bytes == once,
+            "repeated disconnect award cannot add another statistics win");
+        merge(accumulated.bytes.data(), result.bytes.data());
+        Check(accumulated.Field(4) == 4, "native Game statistics also remove departed teams");
+        for (int row = 0; row < 4; ++row)
+        {
+            const char* name = reinterpret_cast<const char*>(game + 0x486 + row * 0x108);
+            const auto team = std::find_if(std::begin(OnlineNames), std::end(OnlineNames), [&](const char* item) { return !strcmp(name, item); });
+            Check(team != std::end(OnlineNames), "compacted live roster contains known teams");
+            const int player = static_cast<int>(team - std::begin(OnlineNames)) / 2;
+            Check(player != departed && game[0x485 + row * 0x108] == player + (player == winningPlayer ? 1 : 0),
+                "both remaining allies gain exactly one live win after disconnect, including the eliminated ally");
+            const char* totalName = accumulated.Name(0x68c + row * 0x644);
+            const auto total = std::find_if(std::begin(OnlineNames), std::end(OnlineNames), [&](const char* item) { return !strcmp(totalName, item); });
+            Check(total != std::end(OnlineNames), "accumulated statistics contain known teams");
+            const int totalPlayer = static_cast<int>(total - std::begin(OnlineNames)) / 2;
+            Check(totalPlayer != departed && accumulated.Field(0x60 + row * 0x644) == totalPlayer + (totalPlayer == winningPlayer ? 1 : 0),
+                "Game statistics retain prior wins and award both allies after disconnect");
+        }
+        std::array<BYTE, 0xcf0> repaired{}; memcpy(repaired.data(), game, repaired.size());
+        Check(AC::UpdateMatchScores(game, 3, AC::launchedTeams) && !memcmp(game, repaired.data(), repaired.size()),
+            "repeated live score refresh after disconnect changes no game fields");
+        for (int fault = 0; fault < 6; ++fault)
+        {
+            auto invalidGame = repaired;
+            auto invalidResult = result;
+            int status = 3;
+            switch (fault)
+            {
+            case 0: invalidGame[0x483] = 0; invalidResult.Field(4) = 0; break;
+            case 1: invalidGame[0x483] = 7; invalidResult.Field(4) = 7; break;
+            case 2:
+                strcpy_s(reinterpret_cast<char*>(invalidGame.data() + 0x486), 17, "Unknown");
+                invalidResult.SetName(0x2c24, "Unknown"); break;
+            case 3:
+                strcpy_s(reinterpret_cast<char*>(invalidGame.data() + 0x486), 17,
+                    reinterpret_cast<const char*>(invalidGame.data() + 0x486 + 0x108));
+                invalidResult.SetName(0x2c24, invalidResult.Name(0x2c24 + 0x644)); break;
+            case 4:
+                memset(invalidGame.data() + 0x486, 'X', 17);
+                memset(invalidResult.bytes.data() + 0x2c24, 'X', 17); break;
+            case 5: status = 2; invalidResult.Field(0x1c) = 2; break;
+            }
+            const auto gameBefore = invalidGame;
+            const auto resultBefore = invalidResult.bytes;
+            Check(!AC::UpdateMatchScores(invalidGame.data(), status, AC::launchedTeams) && invalidGame == gameBefore,
+                "invalid reduced live rosters and draws preserve all game fields");
+            Check(!AC::AwardWinningAlliance(invalidResult.bytes.data(), AC::launchedTeams) && invalidResult.bytes == resultBefore,
+                "invalid reduced statistics rosters and draws preserve all result fields");
+        }
+        auto mismatched = result;
+        mismatched.SetName(0x68c, OnlineNames[departed * 2]);
+        const auto mismatchedBefore = mismatched.bytes;
+        Check(!AC::AwardWinningAlliance(mismatched.bytes.data(), AC::launchedTeams) && mismatched.bytes == mismatchedBefore,
+            "round and total tables must contain the same remaining teams after disconnect");
+    }
+    AC::originalReadResults = originalRead;
+    Patch(image + 0x1ec5a, &previous, 1);
+    puts("PASS: native player disconnect preserves allied live scores and accumulated Game statistics");
+}
 static void OnlineLaunchTests(BYTE* image)
 {
     Check(MH_Initialize() == MH_OK && AC::InstallInImage(image) && OA::InstallInImage(image) && NT::InstallInImage(image),
@@ -613,6 +732,7 @@ static void OnlineLaunchTests(BYTE* image)
         }
     }
     OnlineScoreSeriesTests(image, hostLobby.data(), gamePath.c_str());
+    OnlineDisconnectScoreTests(image, hostLobby.data(), gamePath.c_str());
     onlineWriteResult = 0;
     NativeOnlineCall(image, 0x6405b, gamePath.c_str());
     Check(!ON::CanRunEngine() && AC::launchedTeams.empty() && GetFileAttributesA(sidecar.c_str()) == INVALID_FILE_ATTRIBUTES,
