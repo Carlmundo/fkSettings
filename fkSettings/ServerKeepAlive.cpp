@@ -6,9 +6,9 @@ typedef struct IUnknown IUnknown;
 #include <cstring>
 #include <vector>
 #include "include/MinHook.h"
-#include "RoomKeepAlive.h"
+#include "ServerKeepAlive.h"
 
-namespace RoomKeepAlive
+namespace ServerKeepAlive
 {
 namespace
 {

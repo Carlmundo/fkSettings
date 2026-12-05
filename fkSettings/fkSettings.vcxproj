@@ -165,7 +165,7 @@
   <ItemGroup>
     <ClInclude Include="DirectPlayCompat.h" />
     <ClInclude Include="FrontendFocus.h" />
-    <ClInclude Include="RoomKeepAlive.h" />
+    <ClInclude Include="ServerKeepAlive.h" />
     <ClInclude Include="Credits.h" />
     <ClInclude Include="Hooks.h" />
     <ClInclude Include="ColourMaps.h" />
@@ -191,7 +191,7 @@
     <ClCompile Include="ColourMaps.cpp" />
     <ClCompile Include="DirectPlayCompat.cpp" />
     <ClCompile Include="FrontendFocus.cpp" />
-    <ClCompile Include="RoomKeepAlive.cpp" />
+    <ClCompile Include="ServerKeepAlive.cpp" />
     <ClCompile Include="Credits.cpp" />
     <ClCompile Include="WaterFix.cpp" />
     <ClCompile Include="SecretWeapons.cpp" />

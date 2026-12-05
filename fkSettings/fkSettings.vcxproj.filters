@@ -31,7 +31,7 @@
     <ClInclude Include="SecretWeaponSettings.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendNetwork.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendFocus.h"><Filter>Headers</Filter></ClInclude>
-    <ClInclude Include="RoomKeepAlive.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="ServerKeepAlive.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="Credits.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMaps.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMapsStrings.h"><Filter>Headers</Filter></ClInclude>
@@ -61,7 +61,7 @@
     </ClCompile>
     <ClCompile Include="FrontendNetwork.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="FrontendFocus.cpp"><Filter>Code</Filter></ClCompile>
-    <ClCompile Include="RoomKeepAlive.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="ServerKeepAlive.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="Credits.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ColourMaps.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="dllmain.cpp">

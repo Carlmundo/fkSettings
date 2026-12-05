@@ -11,7 +11,7 @@
 #include "../fkSettings/OnlineAlliances.cpp"
 #include "../fkSettings/WeaponTabOrder.h"
 #include "../fkSettings/FrontendFocus.cpp"
-#include "../fkSettings/RoomKeepAlive.cpp"
+#include "../fkSettings/ServerKeepAlive.cpp"
 #include "../fkSettings/Credits.cpp"
 #include <algorithm>
 #include <cstdio>
@@ -85,9 +85,9 @@ int main(int argc, char** argv)
             QueryPerformanceCounter(&afterScans);
             Check(MH_Initialize() == MH_OK, "initialize MinHook");
             Check(FrontendFocus::InstallInImage(image), "install frontend focus hooks");
-            Check(RoomKeepAlive::InstallInImage(image), "install room keepalive alongside other features");
-            FrontendFocus::SetEngineWaitCallback(RoomKeepAlive::MaintainConnections);
-            for (size_t site : { RoomKeepAlive::LoginRva, RoomKeepAlive::PollRva, RoomKeepAlive::CloseRva, RoomKeepAlive::DestroyRva, RoomKeepAlive::SendRva })
+            Check(ServerKeepAlive::InstallInImage(image), "install room keepalive alongside other features");
+            FrontendFocus::SetEngineWaitCallback(ServerKeepAlive::MaintainConnections);
+            for (size_t site : { ServerKeepAlive::LoginRva, ServerKeepAlive::PollRva, ServerKeepAlive::CloseRva, ServerKeepAlive::DestroyRva, ServerKeepAlive::SendRva })
                 Check(image[site] == 0xe9, "activate room-server connection lifecycle hooks");
             Check(Credits::InstallInImage(image), "install credits selection hook alongside other features");
             Check(image[Credits::InitializeRva] == 0xe9, "activate credits selection hook");
@@ -120,7 +120,7 @@ int main(int argc, char** argv)
                 Check(image[site] == 0xe9, "all colour map hooks activated");
             Check(MH_Uninitialize() == MH_OK, "remove test hooks");
             FrontendFocus::SetEngineWaitCallback(nullptr);
-            for (size_t site : { RoomKeepAlive::LoginRva, RoomKeepAlive::PollRva, RoomKeepAlive::CloseRva, RoomKeepAlive::DestroyRva, RoomKeepAlive::SendRva })
+            for (size_t site : { ServerKeepAlive::LoginRva, ServerKeepAlive::PollRva, ServerKeepAlive::CloseRva, ServerKeepAlive::DestroyRva, ServerKeepAlive::SendRva })
                 Check(image[site] == 0x55, "restore native room-server connection methods");
             Check(!memcmp(image + Credits::InitializeRva, "\x55\x8b\xec\x6a\xff\x68", 6), "restore native credits initializer");
             Check(!memcmp(image + 0x3975e, originalJoinInit.data(), originalJoinInit.size()), "restore native joining-lobby initialization");

@@ -1,8 +1,8 @@
 # Creates two temporary public rooms on the selected server, waits beyond its
 # ten-minute idle timeout, compares visibility, and leaves the retained room.
-# Example: ./RoomKeepAliveLiveTests.ps1 -ServerName worms2.333networks.com
+# Example: ./ServerKeepAliveLiveTests.ps1 -ServerName worms2.333networks.com
 # To check a real frontend left idle in its Hosting game dialog:
-# ./RoomKeepAliveLiveTests.ps1 -ServerName worms2.333networks.com -RoomName TestRoom -GameName TestHost
+# ./ServerKeepAliveLiveTests.ps1 -ServerName worms2.333networks.com -RoomName TestRoom -GameName TestHost
 param(
     [Parameter(Mandatory=$true)][string]$ServerName,
     [ValidateRange(620,3600)][int]$DurationSeconds = 660,

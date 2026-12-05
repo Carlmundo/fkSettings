@@ -1,6 +1,6 @@
 #pragma once
 
-namespace RoomKeepAlive
+namespace ServerKeepAlive
 {
     // MinHook must already be initialized. Keeps authenticated room-server
     // connections active in both the room browser and modal game lobbies.
