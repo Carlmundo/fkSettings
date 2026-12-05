@@ -1,10 +1,13 @@
 #define NOMINMAX
 typedef struct IUnknown IUnknown;
 #include <windows.h>
+#include <commctrl.h>
 #include <intrin.h>
 #include <cstring>
 #include "include/MinHook.h"
 #include "FrontendFocus.h"
+
+#pragma comment(lib, "comctl32.lib")
 
 namespace FrontendFocus
 {
@@ -17,6 +20,72 @@ namespace
     BYTE* image = nullptr;
     volatile LONG launchThread = 0;
     void* launchWindow = nullptr;
+    HWND pendingRestoreWindow = nullptr;
+    UINT restoreMessage = 0;
+    UINT_PTR restoreGeneration = 0;
+    bool restoreMessageSeen = false;
+
+    LRESULT CALLBACK RestoreWindowProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+
+    void CancelPendingRestore()
+    {
+        if (pendingRestoreWindow)
+            RemoveWindowSubclass(pendingRestoreWindow, RestoreWindowProc, 1);
+        pendingRestoreWindow = nullptr;
+        restoreMessageSeen = false;
+    }
+
+    bool RestoreForeground(HWND window)
+    {
+        if (IsIconic(window) || !IsWindowVisible(window)) ShowWindow(window, SW_RESTORE);
+        if (!IsWindow(window)) return false;
+        HWND target = window;
+        if (!IsWindowEnabled(window))
+        {
+            // Online results may still own a modal dialog. Keep native
+            // enablement intact and activate the dialog rather than its owner.
+            target = GetLastActivePopup(window);
+            if (target == window || !IsWindowVisible(target) || !IsWindowEnabled(target))
+                target = GetWindow(window, GW_ENABLEDPOPUP);
+            if (!target || target == window || !IsWindowVisible(target) || !IsWindowEnabled(target)) return false;
+        }
+        SetForegroundWindow(target);
+        return true;
+    }
+
+    LRESULT CALLBACK RestoreWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR id, DWORD_PTR generation)
+    {
+        if (message == restoreMessage)
+        {
+            if (wParam == generation && generation == restoreGeneration && pendingRestoreWindow == window)
+            {
+                restoreMessageSeen = true;
+                if (RestoreForeground(window) && generation == restoreGeneration && pendingRestoreWindow == window)
+                    CancelPendingRestore();
+            }
+            return 0;
+        }
+        if (message == WM_NCDESTROY)
+        {
+            RemoveWindowSubclass(window, RestoreWindowProc, id);
+            if (pendingRestoreWindow == window) { pendingRestoreWindow = nullptr; restoreMessageSeen = false; }
+        }
+        const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+        if (message == WM_ENABLE && wParam && pendingRestoreWindow == window && restoreMessageSeen)
+            if (RestoreForeground(window) && generation == restoreGeneration && pendingRestoreWindow == window)
+                CancelPendingRestore();
+        return result;
+    }
+
+    void QueueRestore(HWND window)
+    {
+        if (!restoreMessage) restoreMessage = RegisterWindowMessageA("fkSettings.FrontendFocus.Restore");
+        if (!restoreMessage || !SetWindowSubclass(window, RestoreWindowProc, 1, restoreGeneration)) return;
+        pendingRestoreWindow = window;
+        restoreMessageSeen = false;
+        if (!PostMessageA(window, restoreMessage, restoreGeneration, 0)) CancelPendingRestore();
+    }
 
     // The local ShellExecute engine-exit event, four DirectPlay engine-exit
     // events, and the CRT's _P_WAIT process wait used by IPX launches.
@@ -54,6 +123,8 @@ namespace
 
     void __fastcall Minimize(void* object, void*)
     {
+        CancelPendingRestore();
+        if (!++restoreGeneration) ++restoreGeneration;
         launchWindow = object;
         InterlockedExchange(&launchThread, static_cast<LONG>(GetCurrentThreadId()));
         originalMinimize(object);
@@ -72,8 +143,12 @@ namespace
         const HWND window = *reinterpret_cast<HWND*>(static_cast<BYTE*>(object) + 0x1c);
         if (IsWindow(window))
         {
-            if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
-            SetForegroundWindow(window);
+            RestoreForeground(window);
+            // The engine wait leaves posted taskbar commands queued. Online
+            // launchers also re-enable windows on either side of this native
+            // restore call. Finalize from the normal results/UI message loop,
+            // after those commands, so they cannot minimize the window again.
+            QueueRestore(window);
         }
     }
 

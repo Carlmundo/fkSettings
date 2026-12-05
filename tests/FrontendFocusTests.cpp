@@ -29,11 +29,18 @@ static DWORD WINAPI SendAndExit(void* context)
 }
 
 static int minimized = 0, restored = 0, passedThrough = 0;
-static void __fastcall NativeMinimize(void*, void*) { ++minimized; }
-static void __fastcall NativeRestore(void*, void*)
+static bool realWindowLifecycle = false;
+static HWND ObjectWindow(void* object) { return *reinterpret_cast<HWND*>(static_cast<BYTE*>(object) + 0x1c); }
+static void __fastcall NativeMinimize(void* object, void*)
+{
+    ++minimized;
+    if (realWindowLifecycle) ShowWindow(ObjectWindow(object), SW_MINIMIZE);
+}
+static void __fastcall NativeRestore(void* object, void*)
 {
     Check(!FF::launchWindow && !FF::launchThread, "clear launch state before native restoration");
     ++restored;
+    if (realWindowLifecycle) ShowWindow(ObjectWindow(object), SW_RESTORE);
 }
 static DWORD WINAPI OtherWait(HANDLE, DWORD) { ++passedThrough; return 123; }
 static DWORD WINAPI WaitOnWorker(void*)
@@ -116,6 +123,105 @@ static void WaitTests()
     DestroyWindow(window); UnregisterClassA(cls.lpszClassName, cls.hInstance);
 }
 
+static void DrainMessages()
+{
+    MSG message{};
+    int count = 0;
+    while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE))
+    {
+        Check(++count < 200, "bounded results message loop");
+        Check(message.message != WM_QUIT, "unexpected quit in restoration fixture");
+        TranslateMessage(&message); DispatchMessageA(&message);
+    }
+}
+
+static void OnlineRestoreTests()
+{
+    WNDCLASSA cls{}; cls.lpfnWndProc = WindowProc; cls.lpszClassName = "fkSettings.OnlineFocusTest";
+    cls.hInstance = GetModuleHandleW(nullptr);
+    Check(RegisterClassA(&cls) != 0, "register online restoration window");
+    HWND window = CreateWindowA(cls.lpszClassName, "Online results", WS_OVERLAPPEDWINDOW,
+        0, 0, 200, 100, nullptr, nullptr, cls.hInstance, nullptr);
+    Check(window != nullptr, "create online results window");
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    std::array<BYTE, 0x30> object{}; memcpy(object.data() + 0x1c, &window, sizeof(window));
+    FF::originalMinimize = reinterpret_cast<FF::NativeWindow>(NativeMinimize);
+    FF::originalRestore = reinterpret_cast<FF::NativeWindow>(NativeRestore);
+    realWindowLifecycle = true;
+    auto fixture = new BYTE[0xb0000]; FF::image = fixture;
+    for (int enableOrder = 0; enableOrder < 3; ++enableOrder)
+    {
+        FF::Minimize(object.data(), nullptr);
+        EnableWindow(window, FALSE);
+        // Taskbar commands are posted. The sent-message-only engine wait
+        // deliberately leaves them for the later online results/UI loop.
+        Check(PostMessageA(window, WM_SYSCOMMAND, SC_RESTORE, 0), "queue taskbar restore");
+        Check(PostMessageA(window, WM_SYSCOMMAND, SC_MINIMIZE, 0), "queue taskbar minimize");
+        HANDLE exit = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        Sender sender{window, exit};
+        HANDLE worker = CreateThread(nullptr, 0, SendAndExit, &sender, 0, nullptr);
+        Check(worker && FF::WaitForCaller(exit, INFINITE, fixture + 0x35b6c) == WAIT_OBJECT_0,
+            "TCP host engine-exit wait completes");
+        Check(WaitForSingleObject(worker, 3000) == WAIT_OBJECT_0 && sender.reply == 42 && !sender.error,
+            "TCP wait services synchronous messages");
+        Check(IsIconic(window), "engine wait leaves taskbar commands queued");
+        CloseHandle(worker); CloseHandle(exit);
+        if (enableOrder == 0) EnableWindow(window, TRUE);
+        FF::Restore(object.data(), nullptr);
+        if (enableOrder != 0)
+        {
+            Check(!IsWindowEnabled(window), "leave online window enablement to native code");
+            if (enableOrder == 2)
+            {
+                DrainMessages();
+                Check(!IsWindowEnabled(window) && FF::pendingRestoreWindow == window,
+                    "disabled owner waits for native re-enablement without polling");
+            }
+            EnableWindow(window, TRUE);
+        }
+        DrainMessages();
+        Check(IsWindowVisible(window) && !IsIconic(window), "queued taskbar commands cannot undo online results restoration");
+        Check(!FF::pendingRestoreWindow, "completed restoration removes its temporary callback");
+        PostMessageA(window, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+        DrainMessages();
+        Check(IsIconic(window), "normal minimization still works after returning to results");
+    }
+    FF::Minimize(object.data(), nullptr); FF::Restore(object.data(), nullptr);
+    const WPARAM oldGeneration = FF::restoreGeneration;
+    FF::Minimize(object.data(), nullptr); FF::Restore(object.data(), nullptr);
+    MSG oldMessage{};
+    Check(PeekMessageA(&oldMessage, window, FF::restoreMessage, FF::restoreMessage, PM_REMOVE) &&
+        oldMessage.wParam == oldGeneration, "previous round's restoration is still queued");
+    DispatchMessageA(&oldMessage);
+    Check(FF::pendingRestoreWindow == window, "old-round message cannot complete current round's restoration");
+    DrainMessages();
+    Check(!IsIconic(window) && !FF::pendingRestoreWindow, "current round restores after stale message");
+
+    FF::Minimize(object.data(), nullptr); FF::Restore(object.data(), nullptr);
+    FF::Minimize(object.data(), nullptr);
+    DrainMessages();
+    Check(IsIconic(window) && !FF::pendingRestoreWindow, "starting another game cancels the old pending restore");
+    FF::Restore(object.data(), nullptr); DrainMessages();
+
+    HWND modal = CreateWindowA(cls.lpszClassName, "Online modal results", WS_OVERLAPPEDWINDOW,
+        0, 0, 200, 100, window, nullptr, cls.hInstance, nullptr);
+    Check(modal != nullptr, "create owned online results dialog");
+    FF::Minimize(object.data(), nullptr);
+    ShowWindow(modal, SW_SHOW); SetActiveWindow(modal); EnableWindow(window, FALSE);
+    FF::Restore(object.data(), nullptr); DrainMessages();
+    Check(!IsWindowEnabled(window) && IsWindowVisible(modal) && IsWindowEnabled(modal) && !FF::pendingRestoreWindow,
+        "restoration preserves modal results and native disabled owner");
+    DestroyWindow(modal); EnableWindow(window, TRUE);
+
+    FF::Minimize(object.data(), nullptr); FF::Restore(object.data(), nullptr);
+    Check(FF::pendingRestoreWindow == window, "restoration is pending before destruction");
+    realWindowLifecycle = false;
+    DestroyWindow(window); DrainMessages();
+    Check(!FF::pendingRestoreWindow, "window destruction cancels pending restoration");
+    delete[] fixture;
+    UnregisterClassA(cls.lpszClassName, cls.hInstance);
+}
+
 static void HookTests(const char* path)
 {
     HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -189,8 +295,8 @@ int main(int argc, char** argv)
     try
     {
         Check(argc == 2, "supply frontend.exe path");
-        WaitTests(); HookTests(argv[1]);
-        puts("PASS: synchronous UI messages during all six engine waits, queued command/quit preservation, repeated restoration, signature rejection and hook cleanup");
+        WaitTests(); OnlineRestoreTests(); HookTests(argv[1]);
+        puts("PASS: all six engine waits; queued taskbar commands and online results restoration; native enable/modal order; stale-round cancellation; signature rejection and hook cleanup");
         return 0;
     }
     catch (const std::exception& error) { fprintf(stderr, "FAIL: %s\n", error.what()); return 1; }

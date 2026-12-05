@@ -16,6 +16,7 @@ Test all of the following with a modern OS and Windows XP.
 - [ ] Offline alliances — Game Over text: Finish a match with two or more allied winners. Confirm the sentence naming a single team as the game winner is absent, while the Game Over heading, score table and worm awards remain visible. Finish with a sole winning team and confirm its winner sentence remains. Repeat with another frontend language and check ordinary end-of-round text remains unchanged.
 
 - [ ] Frontend return after Alt+Tab: Start Quick Play and a normal local match, Alt+Tab to the frontend while the engine is running, return to the engine, then finish/exit the match. Confirm the frontend comes back and accepts input. Repeat for a second round, TCP/IP and IPX; also check normal completion without switching apps and launch failure.
+- [ ] TCP host return after taskbar click: Host an online match, click the frontend taskbar button during play (also try repeated clicks), return to the engine, and finish the match normally. Confirm the frontend/results dialog returns and accepts input. Repeat next round and confirm normal minimization still works afterward.
 
 - [ ] 48-worm setup — local: Add six teams, select eight worms each, remove and re-add teams, and confirm eight remains selectable. Also try smaller counts. A seventh team and a ninth worm must remain unavailable.
 - [ ] 48-worm setup — launch: With the engine extension installed, start six teams of eight. Confirm all 48 names and health values load from `Data\game.dat` (still `0xCD4` bytes), and repeat for the next round.
