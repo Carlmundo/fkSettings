@@ -44,6 +44,7 @@ extern "C" { int __afxForceUSRDLL; }
 #include "WaterFix.h"
 #include "WeaponTabOrder.h"
 #include "FrontendFocus.h"
+#include "RoomKeepAlive.h"
 #include "Credits.h"
 
 #include <sstream>
@@ -891,6 +892,10 @@ BOOL APIENTRY DllMain( HMODULE hModule,
             OutputDebugStringA("fkSettings: Offline alliances are unavailable.\n");
 
         const bool weaponHooks = SecretWeapons::Install();
+        if (!RoomKeepAlive::Install())
+            OutputDebugStringA("fkSettings: Room server keepalive is unavailable.\n");
+        else
+            FrontendFocus::SetEngineWaitCallback(RoomKeepAlive::MaintainConnections);
         const bool lobbyNetworkHooks = weaponHooks && FrontendNetwork::Install();
         bool roundNetworkHooks = false;
         if (!weaponHooks)

@@ -11,6 +11,7 @@
 #include "../fkSettings/OnlineAlliances.cpp"
 #include "../fkSettings/WeaponTabOrder.h"
 #include "../fkSettings/FrontendFocus.cpp"
+#include "../fkSettings/RoomKeepAlive.cpp"
 #include "../fkSettings/Credits.cpp"
 #include <algorithm>
 #include <cstdio>
@@ -84,6 +85,10 @@ int main(int argc, char** argv)
             QueryPerformanceCounter(&afterScans);
             Check(MH_Initialize() == MH_OK, "initialize MinHook");
             Check(FrontendFocus::InstallInImage(image), "install frontend focus hooks");
+            Check(RoomKeepAlive::InstallInImage(image), "install room keepalive alongside other features");
+            FrontendFocus::SetEngineWaitCallback(RoomKeepAlive::MaintainConnections);
+            for (size_t site : { RoomKeepAlive::LoginRva, RoomKeepAlive::PollRva, RoomKeepAlive::CloseRva, RoomKeepAlive::DestroyRva, RoomKeepAlive::SendRva })
+                Check(image[site] == 0xe9, "activate room-server connection lifecycle hooks");
             Check(Credits::InstallInImage(image), "install credits selection hook alongside other features");
             Check(image[Credits::InitializeRva] == 0xe9, "activate credits selection hook");
             Check(image[0x25b80] == 0xe9 && image[0x25ba6] == 0xe9, "activate focus lifecycle hooks");
@@ -114,6 +119,9 @@ int main(int argc, char** argv)
             for (const auto site : colourMapSites)
                 Check(image[site] == 0xe9, "all colour map hooks activated");
             Check(MH_Uninitialize() == MH_OK, "remove test hooks");
+            FrontendFocus::SetEngineWaitCallback(nullptr);
+            for (size_t site : { RoomKeepAlive::LoginRva, RoomKeepAlive::PollRva, RoomKeepAlive::CloseRva, RoomKeepAlive::DestroyRva, RoomKeepAlive::SendRva })
+                Check(image[site] == 0x55, "restore native room-server connection methods");
             Check(!memcmp(image + Credits::InitializeRva, "\x55\x8b\xec\x6a\xff\x68", 6), "restore native credits initializer");
             Check(!memcmp(image + 0x3975e, originalJoinInit.data(), originalJoinInit.size()), "restore native joining-lobby initialization");
             Check(!memcmp(image + 0x2bcfc, "\x55\x8b\xec\x83\xec\x14\x89\x4d\xec", 9), "restore native team shuffle");

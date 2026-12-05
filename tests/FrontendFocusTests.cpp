@@ -49,6 +49,14 @@ static DWORD WINAPI WaitOnWorker(void*)
 }
 
 static void* nativeWaitSite = nullptr;
+static int keepaliveTicks = 0;
+static DWORD keepaliveThread = 0;
+static HANDLE keepaliveExit = nullptr;
+static void KeepaliveTick()
+{
+    Check(GetCurrentThreadId() == keepaliveThread, "keepalive runs on the frontend thread");
+    if (++keepaliveTicks == 3) SetEvent(keepaliveExit);
+}
 __declspec(naked) static DWORD __stdcall InvokeNativeWait(HANDLE, DWORD)
 {
     __asm
@@ -119,6 +127,19 @@ static void WaitTests()
     }
     Check(sentMessages == 12 && passedThrough == 8, "all engine wait paths and pass-through cases exercised");
     Check(FF::WaitForEngine(INVALID_HANDLE_VALUE) == WAIT_FAILED, "invalid handles retain failure result");
+    keepaliveThread = GetCurrentThreadId();
+    keepaliveExit = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    Check(keepaliveExit != nullptr, "create keepalive wait event");
+    Check(PostMessageA(window, WM_APP + 1, 0, 0) != FALSE, "queue command during periodic maintenance");
+    FF::SetEngineWaitCallback(KeepaliveTick);
+    Check(FF::WaitForEngine(keepaliveExit, 5) == WAIT_OBJECT_0 && keepaliveTicks == 3,
+        "periodic maintenance continues across wait timeouts until actual engine exit");
+    FF::SetEngineWaitCallback(nullptr);
+    Check(WaitForSingleObject(keepaliveExit, 0) == WAIT_TIMEOUT, "maintenance does not consume auto-reset exit twice");
+    MSG maintenanceMessage{};
+    Check(postedMessages == 0 && PeekMessageA(&maintenanceMessage, window, WM_APP + 1, WM_APP + 1, PM_REMOVE),
+        "periodic keepalive leaves posted frontend commands queued");
+    CloseHandle(keepaliveExit); keepaliveExit = nullptr;
     delete[] fixture;
     DestroyWindow(window); UnregisterClassA(cls.lpszClassName, cls.hInstance);
 }

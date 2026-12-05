@@ -91,11 +91,16 @@ namespace
     // events, and the CRT's _P_WAIT process wait used by IPX launches.
     const size_t EngineWaitSites[] = { 0x27828, 0x35b66, 0x3b43c, 0x61d27, 0x640d1, 0xa739e };
 
-    DWORD WaitForEngine(HANDLE handle)
+    void (*engineWaitCallback)() = nullptr;
+
+    DWORD WaitForEngine(HANDLE handle, DWORD callbackInterval = 30000)
     {
         for (;;)
         {
-            const DWORD result = MsgWaitForMultipleObjects(1, &handle, FALSE, INFINITE, QS_SENDMESSAGE);
+            if (engineWaitCallback) engineWaitCallback();
+            const DWORD result = MsgWaitForMultipleObjects(1, &handle, FALSE,
+                engineWaitCallback ? callbackInterval : INFINITE, QS_SENDMESSAGE);
+            if (result == WAIT_TIMEOUT) continue;
             if (result != WAIT_OBJECT_0 + 1) return result;
             // PeekMessage services incoming SendMessage calls even when it
             // does not retrieve a posted message. Leave commands, timers,
@@ -208,5 +213,10 @@ namespace
 bool Install()
 {
     return InstallInImage(reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr)));
+}
+
+void SetEngineWaitCallback(void (*callback)())
+{
+    engineWaitCallback = callback;
 }
 }
