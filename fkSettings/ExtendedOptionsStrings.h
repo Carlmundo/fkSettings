@@ -681,8 +681,8 @@ namespace ExtendedOptions
             strings.hintPersistentRope = L"回合结束后，使用忍者绳索的虫虫仍会保持悬挂，使用蹦极绳的虫虫也会保持原状。";
             strings.strRapidPlay = L"快速游戏";
             strings.hintRapidPlay = L"减少延迟和停顿时间，加快游戏节奏。";
-            strings.strFortMode = L"要塞模式";
-            strings.hintFortMode = L"两支队伍或两个联盟被分隔在相对的两侧。";
+            strings.strFortMode = L"堡垒模式";
+            strings.hintFortMode = L"两支队伍或两个联盟分处地图两侧，各占一座堡垒。";
             strings.strIndestructibleTerrain = L"地形不可被破坏";
             strings.hintIndestructibleTerrain = L"地形无法被破坏。注意：该功能显著影响游戏策略，请谨慎选择地形！";
             strings.strInvisibleTerrain = L"地图隐形";
