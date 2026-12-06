@@ -149,8 +149,15 @@ namespace
         return static_cast<Editor*>(GetPropW(window, ContextProperty));
     }
 
+    constexpr int BouncesControlId = 52000;
+
     int LabelId(Settings::Property property)
     {
+        static_assert(Settings::None == 19, "Update LabelId when adding properties");
+        // No. bounces has no vanilla string or hint ID; use an unused range so
+        // the native cursor handler's (controlId + 500) lookup cannot hit an
+        // unrelated frontend resource string.
+        if (property == Settings::Bounces) return BouncesControlId;
         const int ids[] = {5040,5005,5010,5015,5025,5035,5045,5050,5160,5165,5075,5090,5080,5085,5095,5055,5060,2077};
         return ids[property];
     }
@@ -162,6 +169,12 @@ namespace
         const wchar_t* text = nullptr;
         const int length = LoadStringW(resourceModule, id, reinterpret_cast<LPWSTR>(&text), 0);
         return length > 0 ? std::wstring(text, length) : std::wstring{};
+    }
+
+    std::wstring PropertyLabel(Settings::Property property)
+    {
+        if (property == Settings::Bounces) return strings.strNoBounces;
+        return NativeText(LabelId(property));
     }
 
     template<size_t N>
@@ -318,7 +331,7 @@ namespace
             const HWND control = editor.propertyControls[property];
             const HWND readout = editor.propertyValues[property];
             wchar_t text[256]{};
-            SetTextIfChanged(label, NativeText(LabelId(property)).c_str());
+            SetTextIfChanged(label, PropertyLabel(property).c_str());
             const HWND rows[] = {label, control, readout};
             const bool unitReadout = property == Settings::HomingDelay || property == Settings::HomingTime || property == Settings::LandSinkRate;
             const int readoutRight = (std::min)(editor.rowRects[2].right, client.right - 4);
@@ -920,8 +933,8 @@ namespace
     };
     #pragma pack(pop)
     static_assert(sizeof(SchemeExtension171) == 36, "1.7.1 is PLUS and eight stock DWORDs");
-    static_assert(sizeof(SchemeExtension) == 83, "Current .wep is PLUS and 79 grouped value bytes");
-    static_assert(sizeof(NetworkExtension) == 107, "Lobby extension carries stocks and all weapon properties");
+    static_assert(sizeof(SchemeExtension) == 85, "Current .wep is PLUS and 81 grouped value bytes");
+    static_assert(sizeof(NetworkExtension) == 109, "Lobby extension carries stocks and all weapon properties");
 
     bool ValidNetworkExtension(const NetworkExtension& extension)
     {

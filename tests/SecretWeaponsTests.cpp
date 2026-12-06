@@ -24,6 +24,7 @@ static void LanguageTests()
         SW::SetLanguage(language);
         for (size_t i = 0; i < english.size(); ++i)
             Check(*SW::Weapons[i].name == english[i], "English and fallback preserve names");
+        Check(SW::strings.strNoBounces == L"No. bounces", "English and fallback use No. bounces label");
     }
     const std::array<const wchar_t*, 8> chinese{
         L"\u6551\u4e16\u519b", L"MB\u70b8\u5f39", L"\u7ef5\u7f8a\u7a7a\u88ad", L"\u5730\u6bef\u5f0f\u8f70\u70b8",
@@ -33,33 +34,38 @@ static void LanguageTests()
         SW::SetLanguage(language);
         for (size_t i = 0; i < chinese.size(); ++i)
             Check(*SW::Weapons[i].name == chinese[i], "Chinese translations preserve all eight weapon names");
+        Check(SW::strings.strNoBounces == L"\u5f39\u8df3\u6b21\u6570", "Chinese No. bounces label translates number of bounces");
     }
-    struct Translation { const char* code; const wchar_t* salvationArmy; const wchar_t* magicBullet; };
+    struct Translation { const char* code; const wchar_t* salvationArmy; const wchar_t* magicBullet; const wchar_t* noBounces; };
     const Translation translations[] = {
-        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka" },
-        { "de", L"Heilsarmee", L"Zauberkugel" },
-        { "es", L"Ej\u00e9rcito de Salvaci\u00f3n", L"Bala M\u00e1gica" },
-        { "es-419", L"Ej\u00e9rcito Salva", L"Bala m\u00e1gica" },
-        { "fr", L"Arm\u00e9e du salut", L"Balle magique" },
-        { "is", L"Hj\u00e1lpr\u00e6\u00f0isherinn", L"T\u00f6frak\u00fala" },
-        { "it", L"Esercito della salvezza", L"Pallottola magica" },
-        { "nl", L"Leger des Twijfels", L"Tover Kogel" },
-        { "pl", L"Armia Zbawienia", L"Magiczny pocisk" },
-        { "pt", L"Ex\u00e9rcito de Resgate", L"Bala M\u00e1gica" },
-        { "pt-br", L"Ex\u00e9rcito da Salva\u00e7\u00e3o", L"Bala M\u00e1gica" },
+        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka", L"Po\u010det odraz\u016f" },
+        { "de", L"Heilsarmee", L"Zauberkugel", L"Anzahl Abpraller" },
+        { "es", L"Ej\u00e9rcito de Salvaci\u00f3n", L"Bala M\u00e1gica", L"N\u00famero de rebotes" },
+        { "es-419", L"Ej\u00e9rcito Salva", L"Bala m\u00e1gica", L"N\u00famero de rebotes" },
+        { "fr", L"Arm\u00e9e du salut", L"Balle magique", L"Nombre de rebonds" },
+        { "is", L"Hj\u00e1lpr\u00e6\u00f0isherinn", L"T\u00f6frak\u00fala", L"Fj\u00f6ldi skoppa" },
+        { "it", L"Esercito della salvezza", L"Pallottola magica", L"Numero di rimbalzi" },
+        { "nl", L"Leger des Twijfels", L"Tover Kogel", L"Aantal stuiters" },
+        { "pl", L"Armia Zbawienia", L"Magiczny pocisk", L"Liczba odbi\u0107" },
+        { "pt", L"Ex\u00e9rcito de Resgate", L"Bala M\u00e1gica", L"N\u00famero de ressaltos" },
+        { "pt-br", L"Ex\u00e9rcito da Salva\u00e7\u00e3o", L"Bala M\u00e1gica", L"N\u00famero de quiques" },
         { "ru", L"\u0410\u0440\u043c\u0438\u044f \u0441\u043f\u0430\u0441\u0435\u043d\u0438\u044f",
-            L"\u0412\u043e\u043b\u0448\u0435\u0431\u043d\u0430\u044f \u043f\u0443\u043b\u044f" },
-        { "sv", L"Fr\u00e4lsningsarm\u00e9n", L"Magisk Kula" },
+            L"\u0412\u043e\u043b\u0448\u0435\u0431\u043d\u0430\u044f \u043f\u0443\u043b\u044f",
+            L"\u0427\u0438\u0441\u043b\u043e \u043e\u0442\u0441\u043a\u043e\u043a\u043e\u0432" },
+        { "sv", L"Fr\u00e4lsningsarm\u00e9n", L"Magisk Kula", L"Antal studsar" },
     };
     for (const auto& translation : translations)
     {
         SW::SetLanguage(translation.code);
         Check(SW::strings.strSalvationArmy == translation.salvationArmy &&
-            SW::strings.strMagicBullet == translation.magicBullet,
-            "native menu translations match current names and preserve Unicode");
+            SW::strings.strMagicBullet == translation.magicBullet &&
+            SW::strings.strNoBounces == translation.noBounces,
+            "native menu translations and No. bounces labels match current names and preserve Unicode");
         for (const auto& weapon : SW::Weapons)
             Check(!weapon.name->empty(), "all eight translated weapon captions are populated");
     }
+    SW::SetLanguage("es");
+    Check(SW::strings.strCarpetBomb == L"Bomba Carpet", "Spanish Carpet Bomb has no leading space");
     SW::SetLanguage(" \tpt\r\n");
     Check(SW::strings.strSheepStrike == L"Ataque Ovelhas", "whitespace selects Portuguese translations");
     SW::SetLanguage("\xEF\xBB\xBF" "fr\r\n");
@@ -96,15 +102,18 @@ static void SchemeTests()
             SW::secretStocks[i] = (stock + i) % 100;
         const auto stocks = SW::secretStocks;
         Check(SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "save payload");
-        Check(ftell(stream) == 0x1533, "extension file length");
+        Check(ftell(stream) == 0x1535, "extension file length");
         fflush(stream);
         fseek(stream, 0x14e0, SEEK_SET);
-        std::array<BYTE, 83> trailer{};
+        std::array<BYTE, 85> trailer{};
         Check(fread(trailer.data(), 1, trailer.size(), stream) == trailer.size(), "read saved trailer");
         Check(memcmp(trailer.data(), "PLUS", 4) == 0, "PLUS signature at native payload end");
-        const size_t groupOffsets[]{0,14,23,32,41,51,60,67};
+        const size_t groupOffsets[]{0,14,23,33,43,53,62,69};
         Check(trailer[17] == SW::Settings::Get(SW::secretProperties,0,SW::Settings::OverrideFuse),
             "Salvation Army fuse occupies 0x14F1 immediately after Cluster damage");
+        Check(trailer[0x24] == SW::Settings::Get(SW::secretProperties,2,SW::Settings::Bounces) &&
+            trailer[0x2E] == SW::Settings::Get(SW::secretProperties,3,SW::Settings::Bounces),
+            "Sheep Strike and Carpet Bomb No. bounces occupy .wep offsets 0x1504 and 0x150E");
         for (size_t i = 0; i < stocks.size(); ++i)
         {
             const size_t offset = 4 + groupOffsets[i];
@@ -131,7 +140,7 @@ static void SchemeTests()
         extension.values=SW::EncodeSchemeValues(savedStocks,SW::Settings::Defaults());
         if (malformed == 1) extension.magic[0] = 'X';
         if (malformed == 2) extension.values.front() = 100;
-        if (malformed == 3) extension.values[67] = 100;
+        if (malformed == 3) extension.values[69] = 100;
         if (malformed >= 1 && malformed <= 4)
             fwrite(&extension, 1, malformed == 4 ? 8 : sizeof(extension), stream);
         fflush(stream);
@@ -361,7 +370,7 @@ static void PartialSchemeTests()
     std::vector<BYTE> bytes(sizeof(extension)+3,0xA5);
     memcpy(bytes.data(),&extension,sizeof(extension));
     const auto defaults=S::Defaults();
-    const size_t groupOffsets[]{0,14,23,32,41,51,60,67};
+    const size_t groupOffsets[]{0,14,23,33,43,53,62,69};
     for(size_t length=0;length<=bytes.size();++length)
     {
         FILE* file=nullptr;
@@ -423,7 +432,7 @@ static void PartialSchemeTests()
             FILE* upgraded=nullptr; Check(tmpfile_s(&upgraded)==0 && upgraded,"open upgraded scheme fixture");
             fwrite(header,1,sizeof(header),upgraded);
             SW::WriteFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded);
-            Check(ftell(upgraded)==5427,"saving 1.7.1 scheme upgrades to current compact size");
+            Check(ftell(upgraded)==5429,"saving 1.7.1 scheme upgrades to current compact size");
             fseek(upgraded,sizeof(header),SEEK_SET);
             SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
             SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded); fclose(upgraded);
@@ -463,10 +472,15 @@ static void PropertyTextTests(const char* path)
             SW::PropertyText(property,value,actual);
             Check(std::wstring(actual)==std::to_wstring(value)+L" %","percentage uses native suffix and spacing");
         }
-    for(auto property : {SW::Settings::Delay,SW::Settings::CrateAmmo,SW::Settings::Bomblets,SW::Settings::BombDamage,SW::Settings::ClusterCount,SW::Settings::ClusterDamage,SW::Settings::OverrideFuse})
+    for(auto property : {SW::Settings::Delay,SW::Settings::CrateAmmo,SW::Settings::Bomblets,SW::Settings::BombDamage,SW::Settings::Bounces,SW::Settings::ClusterCount,SW::Settings::ClusterDamage,SW::Settings::OverrideFuse})
     {
         SW::PropertyText(property,5,actual);
         Check(wcscmp(actual,L"5")==0,"plain native weapon values retain numeric formatting");
+    }
+    for(int value : {0,2,5,255})
+    {
+        SW::PropertyText(SW::Settings::Bounces,value,actual);
+        Check(std::wstring(actual)==std::to_wstring(value),"No. bounces uses plain integer formatting");
     }
     for(int value : {0,1,64,255})
     {
@@ -502,13 +516,27 @@ static void PropertyTests()
 {
     namespace S = SW::Settings;
     const auto pattern = PropertyPattern();
-    Check(S::Valid(pattern) && pattern.size() == 71 && S::FileOffset == 0x20 && S::FileSize == 103, "property ranges and exact grouped contract");
-    const size_t offsets[]{0,13,21,29,37,46,54,60};
+    Check(S::Valid(pattern) && pattern.size() == 73 && S::FileOffset == 0x20 && S::FileSize == 105, "property ranges and exact grouped contract");
+    Check(sizeof(SW::NetworkExtension) == 109 && SW::NetworkPacket{}.size() == 1709, "lobby weapon packet carries 73-byte property block");
+    const size_t offsets[]{0,13,21,30,39,48,56,62};
     Check(S::Weapons[0].count==13 && S::Weapons[0].properties[11]==S::ClusterDamage &&
         S::Weapons[0].properties[12]==S::OverrideFuse && S::Default(35,S::OverrideFuse)==10 &&
-        S::Default(43,S::OverrideFuse)==20,"Salvation Army fuse follows cluster settings with its own native default");
+        S::Default(43,S::OverrideFuse)==20 && S::Default(43,S::CrateAmmo)==5 && S::Default(35,S::CrateAmmo)==1,
+        "Salvation Army fuse follows cluster settings and Cloned Sheep uses native crate ammo 5");
+    Check(S::Weapons[2].count==9 && S::Weapons[2].properties[7]==S::BombDamage && S::Weapons[2].properties[8]==S::Bounces &&
+        S::Weapons[3].count==9 && S::Weapons[3].properties[7]==S::BombDamage && S::Weapons[3].properties[8]==S::Bounces &&
+        S::FileOffset+S::FieldOffset(S::Weapons[2],8)==0x3D && S::FileOffset+S::FieldOffset(S::Weapons[3],8)==0x46 &&
+        0x14E4+SW::SchemeGroupOffset(2)+1+8==0x1504 && 0x14E4+SW::SchemeGroupOffset(3)+1+8==0x150E &&
+        S::Minimum(S::Bounces)==0 && S::Maximum(S::Bounces)==255 &&
+        S::Default(39,S::Bounces)==2 && S::Default(40,S::Bounces)==5,
+        "Sheep Strike and Carpet Bomb No. bounces follow Bomb damage at documented offsets with 0-255 range and defaults 2/5");
     for (size_t i=0; i<S::WeaponCount; ++i)
+    {
         Check(S::Weapons[i].offset == offsets[i], "independent weapon-group byte offsets");
+        bool hasBounces = false;
+        for (size_t f=0; f<S::Weapons[i].count; ++f) if (S::Weapons[i].properties[f] == S::Bounces) hasBounces = true;
+        Check(hasBounces == (i == 2 || i == 3), "No. bounces applies only to Sheep Strike and Carpet Bomb");
+    }
     FILE* file=nullptr;
     Check(tmpfile_s(&file)==0 && file, "open property scheme fixture");
     SW::secretProperties=pattern;
@@ -538,7 +566,7 @@ static void PropertyTests()
         "Nuclear Bomb land sink rate is its last attribute with the full byte range and native default");
     Check(S::Maximum(S::Delay)==99 && S::Maximum(S::CrateAmmo)==99 && S::Maximum(S::CrateWeight)==100 &&
         S::Maximum(S::Retreat)==60 && S::Minimum(S::ExplosionBias)==0,"requested vanilla value limits");
-    puts("PASS: all 71 property bytes, Salvation Army fuse, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
+    puts("PASS: all 73 property bytes, No. bounces, Salvation Army fuse, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
 }
 
 static int nativeSelectCalls = 0;
@@ -841,6 +869,25 @@ static void EditorTests()
             Check(boundsInPanel(editor->propertyControls[SW::Settings::OverrideFuse]).top>
                 boundsInPanel(editor->propertyControls[SW::Settings::ClusterDamage]).top,
                 "Salvation Army Override fuse appears immediately after the cluster attributes");
+        }
+        if(i==2 || i==3)
+        {
+            const int expectedDefault = i == 2 ? 2 : 5;
+            Check(SendMessageW(editor->propertyControls[SW::Settings::Bounces],TBM_GETPOS,0,0)==expectedDefault,
+                "Sheep Strike and Carpet Bomb initially display native No. bounces defaults");
+            Check(boundsInPanel(editor->propertyLabels[SW::Settings::Bounces]).top -
+                boundsInPanel(editor->propertyLabels[SW::Settings::BombDamage]).top == 51 &&
+                GetNextDlgTabItem(editor->panel,editor->propertyControls[SW::Settings::BombDamage],FALSE)==
+                editor->propertyControls[SW::Settings::Bounces],
+                "No. bounces row immediately follows Bomb damage in vertical spacing and tab order");
+        }
+        if(i==4)
+        {
+            wchar_t crateAmmoText[32]{};
+            GetWindowTextW(editor->propertyValues[SW::Settings::CrateAmmo], crateAmmoText, 32);
+            Check(SendMessageW(editor->propertyControls[SW::Settings::CrateAmmo],TBM_GETPOS,0,0)==5 &&
+                wcscmp(crateAmmoText, L"5") == 0,
+                "Cloned Sheep initially displays its native crate ammo default of 5");
         }
         HWND previousProperty=editor->slider;
         for(size_t field=0;field<definition.count;++field)
@@ -1170,8 +1217,17 @@ static void EditorTests()
             for(size_t f=0;f<definition.count;++f)
             {
                 const auto property=definition.properties[f];
-                expected[0]=0; LoadStringW(translated,nativeLabelIds[property],expected,512);
                 GetWindowTextW(editor->propertyLabels[property],actual,512);
+                if(property==SW::Settings::Bounces)
+                {
+                    Check(SW::strings.strNoBounces == actual,
+                        "No. bounces uses its localized string rather than a native string table entry");
+                    Check(GetDlgCtrlID(editor->propertyControls[property])==SW::BouncesControlId+1 &&
+                        SW::NativeText(SW::BouncesControlId+1+500).empty(),
+                        "No. bounces uses a non-colliding control ID so native hint lookup cannot read an unrelated string");
+                    continue;
+                }
+                expected[0]=0; LoadStringW(translated,nativeLabelIds[property],expected,512);
                 Check(wcscmp(actual,expected)==0,"every secret property uses exactly its vanilla caption string ID");
                 Check(GetDlgCtrlID(editor->propertyControls[property])==nativeLabelIds[property]+1,
                     "native input IDs preserve existing hint string IDs");
@@ -1192,6 +1248,17 @@ static void EditorTests()
             }
         }
         Check(SW::NativeText(0xFFFF).empty(),"missing native strings are not replaced with hardcoded English");
+        SendMessageW(list,LB_SETCURSEL,40,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::SetLanguage("de");
+        wchar_t bounceCaption[128]{};
+        GetWindowTextW(editor->propertyLabels[SW::Settings::Bounces],bounceCaption,128);
+        Check(wcscmp(bounceCaption,L"Anzahl Abpraller")==0,"language refresh updates No. bounces caption in open editor");
+        SW::SetLanguage("zh-Hans");
+        GetWindowTextW(editor->propertyLabels[SW::Settings::Bounces],bounceCaption,128);
+        Check(wcscmp(bounceCaption,L"\u5f39\u8df3\u6b21\u6570")==0,"language refresh updates Chinese No. bounces caption in open editor");
+        SW::SetLanguage("en");
+        GetWindowTextW(editor->propertyLabels[SW::Settings::Bounces],bounceCaption,128);
+        Check(wcscmp(bounceCaption,L"No. bounces")==0,"English refresh restores No. bounces caption in open editor");
         SW::resourceModule=previousResources;
         FreeLibrary(translated);
     }

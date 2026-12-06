@@ -4,13 +4,13 @@
 #include <cstdint>
 
 // Wire contract shared with fkSettings. No padding, tags or stock bytes in
-// this block: its 71 bytes start at extended.dat offset 0x20, after Fort Mode at 0x1F.
+// this block: its 73 bytes start at extended.dat offset 0x20, after Fort Mode at 0x1F.
 namespace SecretWeaponSettings
 {
     enum Property { Damage, Delay, Retreat, Remembered, CrateAmmo, CrateWeight,
-        BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, None };
+        BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, Bounces, None };
     constexpr size_t WeaponCount = 8;
-    constexpr size_t ByteCount = 71;
+    constexpr size_t ByteCount = 73;
     constexpr size_t FileOffset = 32;
     constexpr size_t FileSize = FileOffset + ByteCount;
     using Bytes = std::array<uint8_t, ByteCount>;
@@ -25,12 +25,12 @@ namespace SecretWeaponSettings
     constexpr Weapon Weapons[WeaponCount] = {
         {35, 0,13, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, ClusterCount, ClusterPower, ClusterAngle, ClusterDamage, OverrideFuse}},
         {36,13, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {39,21, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {40,29, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {43,37, 9, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, OverrideFuse}},
-        {44,46, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {47,54, 6, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, LandSinkRate}},
-        {48,60, 9, {Delay, Retreat, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, HomingDelay, HomingTime}}
+        {39,21, 9, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage, Bounces}},
+        {40,30, 9, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage, Bounces}},
+        {43,39, 9, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, OverrideFuse}},
+        {44,48, 8, {Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
+        {47,56, 6, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, LandSinkRate}},
+        {48,62, 9, {Delay, Retreat, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, HomingDelay, HomingTime}}
     };
     constexpr size_t Width(Property property)
     {
@@ -52,7 +52,7 @@ namespace SecretWeaponSettings
         }
         return offset == ByteCount;
     }
-    static_assert(Contiguous(), "Weapon groups must occupy exactly seventy-one consecutive bytes");
+    static_assert(Contiguous(), "Weapon groups must occupy exactly seventy-three consecutive bytes");
     inline int Decode(Property property, uint8_t value)
     {
         return property == Retreat
@@ -85,7 +85,7 @@ namespace SecretWeaponSettings
         case Damage: return id == 48 ? 100 : 75;
         case BombDamage: return id == 39 ? 50 : id == 40 ? 30 : 100;
         case Retreat: return id == 47 ? -1 : 0;
-        case CrateAmmo: return 1;
+        case CrateAmmo: return id == 43 ? 5 : 1;
         case BlastPower: return 100;
         case ExplosionBias: return id == 44 ? 100 : 0;
         case Bomblets: return id == 39 || id == 40 ? 5 : 1;
@@ -97,6 +97,7 @@ namespace SecretWeaponSettings
         case HomingDelay: return 100;
         case HomingTime: return 9900;
         case LandSinkRate: return 64;
+        case Bounces: return id == 39 ? 2 : 5;
         default: return 0;
         }
     }

@@ -14,6 +14,7 @@ namespace SecretWeapons
         std::wstring strConcreteDonkey;
         std::wstring strNuclearBomb;
         std::wstring strMagicBullet;
+        std::wstring strNoBounces;
     };
 
     // Imported menu names; longer native alternatives are kept as commented assignments.
@@ -44,6 +45,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonový osel";
             strings.strNuclearBomb = L"Jaderná bomba";
             strings.strMagicBullet = L"Magická kulka";
+            strings.strNoBounces = L"Počet odrazů";
             break;
 
         case 1: // de
@@ -55,6 +57,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonesel";
             strings.strNuclearBomb = L"Atombombe";
             strings.strMagicBullet = L"Zauberkugel";
+            strings.strNoBounces = L"Anzahl Abpraller";
             break;
 
         case 2: // en
@@ -67,17 +70,19 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Concrete Donkey";
             strings.strNuclearBomb = L"Nuclear Bomb";
             strings.strMagicBullet = L"Magic Bullet";
+            strings.strNoBounces = L"No. bounces";
             break;
 
         case 3: // es
             strings.strSalvationArmy = L"Ejército de Salvación";
             strings.strMBBomb = L"Bomba MB";
             strings.strSheepStrike = L"Ataque Ovejas";
-            strings.strCarpetBomb = L" Bomba Carpet";
+            strings.strCarpetBomb = L"Bomba Carpet";
             strings.strClonedSheep = L"Oveja Clónica";
             strings.strConcreteDonkey = L"Burro de Hormigón";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strNoBounces = L"Número de rebotes";
             break;
 
         case 4: // es-419
@@ -89,6 +94,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Burro de hormigón";
             strings.strNuclearBomb = L"Bomba nuclear";
             strings.strMagicBullet = L"Bala mágica";
+            strings.strNoBounces = L"Número de rebotes";
             break;
 
         case 5: // fr
@@ -100,6 +106,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Âne de ciment";
             strings.strNuclearBomb = L"Bombe nucléaire";
             strings.strMagicBullet = L"Balle magique";
+            strings.strNoBounces = L"Nombre de rebonds";
             break;
 
         case 6: // is
@@ -111,6 +118,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Steypuasninn";
             strings.strNuclearBomb = L"Kjarnorkusprengja";
             strings.strMagicBullet = L"Töfrakúla";
+            strings.strNoBounces = L"Fjöldi skoppa";
             break;
 
         case 7: // it
@@ -122,6 +130,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Asino cemento";
             strings.strNuclearBomb = L"Bomba nucleare";
             strings.strMagicBullet = L"Pallottola magica";
+            strings.strNoBounces = L"Numero di rimbalzi";
             break;
 
         case 8: // nl
@@ -133,6 +142,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonnen Ezel";
             strings.strNuclearBomb = L"Atoombom";
             strings.strMagicBullet = L"Tover Kogel";
+            strings.strNoBounces = L"Aantal stuiters";
             break;
 
         case 9: // pl
@@ -144,6 +154,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonowy osioł";
             strings.strNuclearBomb = L"Bomba nuklearna";
             strings.strMagicBullet = L"Magiczny pocisk";
+            strings.strNoBounces = L"Liczba odbić";
             break;
 
         case 10: // pt
@@ -155,6 +166,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Burro de Cimento";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strNoBounces = L"Número de ressaltos";
             break;
 
         case 11: // pt-br
@@ -166,6 +178,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Asno Duro";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strNoBounces = L"Número de quiques";
             break;
 
         case 12: // ru
@@ -177,6 +190,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Бетонный осёл";
             strings.strNuclearBomb = L"Атомная бомба";
             strings.strMagicBullet = L"Волшебная пуля";
+            strings.strNoBounces = L"Число отскоков";
             break;
 
         case 13: // sv
@@ -188,6 +202,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betong Åsna";
             strings.strNuclearBomb = L"Atom Bomb";
             strings.strMagicBullet = L"Magisk Kula";
+            strings.strNoBounces = L"Antal studsar";
             break;
         case 14: // zh-Hans
             strings.strSalvationArmy = L"救世军";
@@ -198,6 +213,7 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"混凝土大笨驴";
             strings.strNuclearBomb = L"核弹";
             strings.strMagicBullet = L"魔术子弹";
+            strings.strNoBounces = L"弹跳次数";
             break;
 
         }
