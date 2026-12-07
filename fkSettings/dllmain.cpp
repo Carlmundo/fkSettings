@@ -46,6 +46,8 @@ extern "C" { int __afxForceUSRDLL; }
 #include "FrontendFocus.h"
 #include "ServerKeepAlive.h"
 #include "Credits.h"
+#include "ChatFont.h"
+#include "DpiScale.h"
 
 #include <sstream>
 #include <fstream>
@@ -140,14 +142,6 @@ bool BuildSpeechPath(
     }
 
     return result >= 0 && static_cast<size_t>(result) < outPathSize;
-}
-
-double GetDpiScaleFactor(HWND hwnd)
-{
-    HDC hdc = GetDC(hwnd);
-    int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
-    ReleaseDC(hwnd, hdc);
-    return dpi / 96.0; // 96 is the default DPI
 }
 
 bool PatchCall(void* callAddr, void* newFunc) {
@@ -457,9 +451,13 @@ typedef HWND(WINAPI* CreateDialogIndirectParamAType)(HINSTANCE hInstance, LPCDLG
 CreateDialogIndirectParamAType pCreateDialogIndirectParamA = nullptr; //original function pointer after hook
 CreateDialogIndirectParamAType pCreateDialogIndirectParamATarget; //original function pointer BEFORE hook do not call this!
 HWND WINAPI detourCreateDialogIndirectParamA(HINSTANCE hInstance, LPCDLGTEMPLATEA lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam) {
+    // Initialization can create nested dialogs and change lastFoundResourceName.
+    const unsigned resourceId = IS_INTRESOURCE(lastFoundResourceName) ?
+        static_cast<unsigned>(reinterpret_cast<ULONG_PTR>(lastFoundResourceName)) : 0;
     auto returnVal = pCreateDialogIndirectParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, dwInitParam);
 
     if (returnVal != NULL) {
+        ChatFont::ApplyDialog(returnVal, resourceId);
 
         CWnd* pWnd = CWnd::FromHandle(returnVal);
 
@@ -853,6 +851,9 @@ BOOL APIENTRY DllMain( HMODULE hModule,
 
         if (!Credits::Install())
             OutputDebugStringA("fkSettings: credits automatic selection fix is unavailable.\n");
+
+        if (!ChatFont::Install())
+            OutputDebugStringA("fkSettings: online chat font setting is unavailable.\n");
 
         DWORD CFormViewSetWindowPos4Addr = Hooks::scanPattern2("CFormViewSetWindowPos4", "E8 55 4E 09 00 8B 45 F0 83 C0");
         DWORD CFormViewSetWindowPos5Addr = Hooks::scanPattern2("CFormViewSetWindowPos5", "E8 06 4E 09 00 8D 4D A4 E8 13 3C");

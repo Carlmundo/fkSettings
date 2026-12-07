@@ -33,6 +33,8 @@
     <ClInclude Include="FrontendFocus.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ServerKeepAlive.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="Credits.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="ChatFont.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="DpiScale.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMaps.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMapsStrings.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="SecretWeaponsStrings.h">
@@ -63,6 +65,7 @@
     <ClCompile Include="FrontendFocus.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ServerKeepAlive.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="Credits.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="ChatFont.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ColourMaps.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="dllmain.cpp">
       <Filter>Code</Filter>

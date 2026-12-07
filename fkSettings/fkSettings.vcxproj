@@ -167,6 +167,8 @@
     <ClInclude Include="FrontendFocus.h" />
     <ClInclude Include="ServerKeepAlive.h" />
     <ClInclude Include="Credits.h" />
+    <ClInclude Include="ChatFont.h" />
+    <ClInclude Include="DpiScale.h" />
     <ClInclude Include="Hooks.h" />
     <ClInclude Include="ColourMaps.h" />
     <ClInclude Include="ColourMapsStrings.h" />
@@ -193,6 +195,7 @@
     <ClCompile Include="FrontendFocus.cpp" />
     <ClCompile Include="ServerKeepAlive.cpp" />
     <ClCompile Include="Credits.cpp" />
+    <ClCompile Include="ChatFont.cpp" />
     <ClCompile Include="WaterFix.cpp" />
     <ClCompile Include="SecretWeapons.cpp" />
     <ClCompile Include="FrontendNetwork.cpp" />

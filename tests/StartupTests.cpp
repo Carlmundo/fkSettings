@@ -13,6 +13,7 @@
 #include "../fkSettings/FrontendFocus.cpp"
 #include "../fkSettings/ServerKeepAlive.cpp"
 #include "../fkSettings/Credits.cpp"
+#include "../fkSettings/ChatFont.cpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -90,6 +91,8 @@ int main(int argc, char** argv)
             for (size_t site : { ServerKeepAlive::LoginRva, ServerKeepAlive::PollRva, ServerKeepAlive::CloseRva, ServerKeepAlive::DestroyRva, ServerKeepAlive::SendRva })
                 Check(image[site] == 0xe9, "activate room-server connection lifecycle hooks");
             Check(Credits::InstallInImage(image), "install credits selection hook alongside other features");
+            Check(ChatFont::InstallInImage(image), "install chat font hook alongside other features");
+            Check(image[ChatFont::HistoryInitRva] == 0xe9, "activate shared chat history initialization hook");
             Check(image[Credits::InitializeRva] == 0xe9, "activate credits selection hook");
             Check(image[0x25b80] == 0xe9 && image[0x25ba6] == 0xe9, "activate focus lifecycle hooks");
             Check(Alliances::InstallInImage(image), "install shared alliance hooks before the CPU writer hook");
@@ -119,6 +122,8 @@ int main(int argc, char** argv)
             for (const auto site : colourMapSites)
                 Check(image[site] == 0xe9, "all colour map hooks activated");
             Check(MH_Uninitialize() == MH_OK, "remove test hooks");
+            Check(!memcmp(image + ChatFont::HistoryInitRva, "\x55\x8b\xec\x83\xec\x18\x89\x4d\xec", 9),
+                "restore shared chat history initialization");
             FrontendFocus::SetEngineWaitCallback(nullptr);
             for (size_t site : { ServerKeepAlive::LoginRva, ServerKeepAlive::PollRva, ServerKeepAlive::CloseRva, ServerKeepAlive::DestroyRva, ServerKeepAlive::SendRva })
                 Check(image[site] == 0x55, "restore native room-server connection methods");
