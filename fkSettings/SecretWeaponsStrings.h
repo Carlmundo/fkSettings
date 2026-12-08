@@ -14,6 +14,8 @@ namespace SecretWeapons
         std::wstring strConcreteDonkey;
         std::wstring strNuclearBomb;
         std::wstring strMagicBullet;
+        std::wstring strMineStrike;
+        std::wstring strWormStrike;
         std::wstring strNoBounces;
     };
 
@@ -45,6 +47,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonový osel";
             strings.strNuclearBomb = L"Jaderná bomba";
             strings.strMagicBullet = L"Magická kulka";
+            strings.strMineStrike = L"Minový útok";
+            strings.strWormStrike = L"Červí útok";
             strings.strNoBounces = L"Počet odrazů";
             break;
 
@@ -57,6 +61,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonesel";
             strings.strNuclearBomb = L"Atombombe";
             strings.strMagicBullet = L"Zauberkugel";
+            strings.strMineStrike = L"Minenangriff";
+            strings.strWormStrike = L"Würmerangriff";
             strings.strNoBounces = L"Anzahl Abpraller";
             break;
 
@@ -70,6 +76,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Concrete Donkey";
             strings.strNuclearBomb = L"Nuclear Bomb";
             strings.strMagicBullet = L"Magic Bullet";
+            strings.strMineStrike = L"Mine Strike";
+            strings.strWormStrike = L"Worm Strike";
             strings.strNoBounces = L"No. bounces";
             break;
 
@@ -82,6 +90,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Burro de Hormigón";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strMineStrike = L"Lluvia de minas";
+            strings.strWormStrike = L"Ataque Worm";
             strings.strNoBounces = L"Número de rebotes";
             break;
 
@@ -94,6 +104,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Burro de hormigón";
             strings.strNuclearBomb = L"Bomba nuclear";
             strings.strMagicBullet = L"Bala mágica";
+            strings.strMineStrike = L"Lluvia de minas";
+            strings.strWormStrike = L"Ataque de gusanos";
             strings.strNoBounces = L"Número de rebotes";
             break;
 
@@ -106,6 +118,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Âne de ciment";
             strings.strNuclearBomb = L"Bombe nucléaire";
             strings.strMagicBullet = L"Balle magique";
+            strings.strMineStrike = L"Attaque à la mine";
+            strings.strWormStrike = L"Attaque de vers";
             strings.strNoBounces = L"Nombre de rebonds";
             break;
 
@@ -118,6 +132,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Steypuasninn";
             strings.strNuclearBomb = L"Kjarnorkusprengja";
             strings.strMagicBullet = L"Töfrakúla";
+            strings.strMineStrike = L"Jarðsprengjuárás";
+            strings.strWormStrike = L"Ormaárás";
             strings.strNoBounces = L"Fjöldi skoppa";
             break;
 
@@ -130,6 +146,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Asino cemento";
             strings.strNuclearBomb = L"Bomba nucleare";
             strings.strMagicBullet = L"Pallottola magica";
+            strings.strMineStrike = L"Attacco mine";
+            strings.strWormStrike = L"Attacco dei vermi";
             strings.strNoBounces = L"Numero di rimbalzi";
             break;
 
@@ -142,6 +160,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonnen Ezel";
             strings.strNuclearBomb = L"Atoombom";
             strings.strMagicBullet = L"Tover Kogel";
+            strings.strMineStrike = L"Mijnenregen";
+            strings.strWormStrike = L"Wormenaanval";
             strings.strNoBounces = L"Aantal stuiters";
             break;
 
@@ -154,6 +174,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonowy osioł";
             strings.strNuclearBomb = L"Bomba nuklearna";
             strings.strMagicBullet = L"Magiczny pocisk";
+            strings.strMineStrike = L"Nalot minowy";
+            strings.strWormStrike = L"Nalot robaków";
             strings.strNoBounces = L"Liczba odbić";
             break;
 
@@ -166,6 +188,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Burro de Cimento";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strMineStrike = L"Ataque de Minas";
+            strings.strWormStrike = L"Ataque Minhoca";
             strings.strNoBounces = L"Número de ressaltos";
             break;
 
@@ -178,6 +202,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Asno Duro";
             strings.strNuclearBomb = L"Bomba Nuclear";
             strings.strMagicBullet = L"Bala Mágica";
+            strings.strMineStrike = L"Ataque de Minas";
+            strings.strWormStrike = L"Ataque de Minhocas";
             strings.strNoBounces = L"Número de quiques";
             break;
 
@@ -190,6 +216,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Бетонный осёл";
             strings.strNuclearBomb = L"Атомная бомба";
             strings.strMagicBullet = L"Волшебная пуля";
+            strings.strMineStrike = L"Минный удар";
+            strings.strWormStrike = L"Удар червей";
             strings.strNoBounces = L"Число отскоков";
             break;
 
@@ -202,6 +230,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betong Åsna";
             strings.strNuclearBomb = L"Atom Bomb";
             strings.strMagicBullet = L"Magisk Kula";
+            strings.strMineStrike = L"Minangrepp";
+            strings.strWormStrike = L"Maskangrepp";
             strings.strNoBounces = L"Antal studsar";
             break;
         case 14: // zh-Hans
@@ -213,6 +243,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"混凝土大笨驴";
             strings.strNuclearBomb = L"核弹";
             strings.strMagicBullet = L"魔术子弹";
+            strings.strMineStrike = L"地雷空袭";
+            strings.strWormStrike = L"蠕虫空袭";
             strings.strNoBounces = L"弹跳次数";
             break;
 

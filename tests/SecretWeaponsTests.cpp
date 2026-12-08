@@ -16,9 +16,10 @@ static void Check(bool value, const char* description)
 
 static void LanguageTests()
 {
-    const std::array<const wchar_t*, 8> english{
+    const std::array<const wchar_t*, 10> english{
         L"Salvation Army", L"MB Bomb", L"Sheep Strike", L"Carpet Bomb",
-        L"Cloned Sheep", L"Concrete Donkey", L"Nuclear Bomb", L"Magic Bullet" };
+        L"Cloned Sheep", L"Concrete Donkey", L"Nuclear Bomb", L"Magic Bullet",
+        L"Mine Strike", L"Worm Strike" };
     for (const char* language : { "en", "", "unknown", "\xEF\xBB\xBF" "en\r\n" })
     {
         SW::SetLanguage(language);
@@ -26,43 +27,48 @@ static void LanguageTests()
             Check(*SW::Weapons[i].name == english[i], "English and fallback preserve names");
         Check(SW::strings.strNoBounces == L"No. bounces", "English and fallback use No. bounces label");
     }
-    const std::array<const wchar_t*, 8> chinese{
+    const std::array<const wchar_t*, 10> chinese{
         L"\u6551\u4e16\u519b", L"MB\u70b8\u5f39", L"\u7ef5\u7f8a\u7a7a\u88ad", L"\u5730\u6bef\u5f0f\u8f70\u70b8",
-        L"\u514b\u9686\u7ef5\u7f8a", L"\u6df7\u51dd\u571f\u5927\u7b28\u9a74", L"\u6838\u5f39", L"\u9b54\u672f\u5b50\u5f39" };
+        L"\u514b\u9686\u7ef5\u7f8a", L"\u6df7\u51dd\u571f\u5927\u7b28\u9a74", L"\u6838\u5f39", L"\u9b54\u672f\u5b50\u5f39",
+        L"\u5730\u96f7\u7a7a\u88ad", L"\u8815\u866b\u7a7a\u88ad" };
     for (const char* language : { "zh-Hans", "\xEF\xBB\xBF" "zh-Hans\r\n" })
     {
         SW::SetLanguage(language);
         for (size_t i = 0; i < chinese.size(); ++i)
-            Check(*SW::Weapons[i].name == chinese[i], "Chinese translations preserve all eight weapon names");
+            Check(*SW::Weapons[i].name == chinese[i], "Chinese translations preserve all ten weapon names");
         Check(SW::strings.strNoBounces == L"\u5f39\u8df3\u6b21\u6570", "Chinese No. bounces label translates number of bounces");
     }
-    struct Translation { const char* code; const wchar_t* salvationArmy; const wchar_t* magicBullet; const wchar_t* noBounces; };
+    struct Translation { const char* code; const wchar_t* salvationArmy; const wchar_t* magicBullet; const wchar_t* mineStrike; const wchar_t* wormStrike; const wchar_t* noBounces; };
     const Translation translations[] = {
-        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka", L"Po\u010det odraz\u016f" },
-        { "de", L"Heilsarmee", L"Zauberkugel", L"Anzahl Abpraller" },
-        { "es", L"Ej\u00e9rcito de Salvaci\u00f3n", L"Bala M\u00e1gica", L"N\u00famero de rebotes" },
-        { "es-419", L"Ej\u00e9rcito Salva", L"Bala m\u00e1gica", L"N\u00famero de rebotes" },
-        { "fr", L"Arm\u00e9e du salut", L"Balle magique", L"Nombre de rebonds" },
-        { "is", L"Hj\u00e1lpr\u00e6\u00f0isherinn", L"T\u00f6frak\u00fala", L"Fj\u00f6ldi skoppa" },
-        { "it", L"Esercito della salvezza", L"Pallottola magica", L"Numero di rimbalzi" },
-        { "nl", L"Leger des Twijfels", L"Tover Kogel", L"Aantal stuiters" },
-        { "pl", L"Armia Zbawienia", L"Magiczny pocisk", L"Liczba odbi\u0107" },
-        { "pt", L"Ex\u00e9rcito de Resgate", L"Bala M\u00e1gica", L"N\u00famero de ressaltos" },
-        { "pt-br", L"Ex\u00e9rcito da Salva\u00e7\u00e3o", L"Bala M\u00e1gica", L"N\u00famero de quiques" },
+        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka", L"Minov\u00fd \u00fatok", L"\u010cerv\u00ed \u00fatok", L"Po\u010det odraz\u016f" },
+        { "de", L"Heilsarmee", L"Zauberkugel", L"Minenangriff", L"W\u00fcrmerangriff", L"Anzahl Abpraller" },
+        { "es", L"Ej\u00e9rcito de Salvaci\u00f3n", L"Bala M\u00e1gica", L"Lluvia de minas", L"Ataque Worm", L"N\u00famero de rebotes" },
+        { "es-419", L"Ej\u00e9rcito Salva", L"Bala m\u00e1gica", L"Lluvia de minas", L"Ataque de gusanos", L"N\u00famero de rebotes" },
+        { "fr", L"Arm\u00e9e du salut", L"Balle magique", L"Attaque \u00e0 la mine", L"Attaque de vers", L"Nombre de rebonds" },
+        { "is", L"Hj\u00e1lpr\u00e6\u00f0isherinn", L"T\u00f6frak\u00fala", L"Jar\u00f0sprengju\u00e1r\u00e1s", L"Orma\u00e1r\u00e1s", L"Fj\u00f6ldi skoppa" },
+        { "it", L"Esercito della salvezza", L"Pallottola magica", L"Attacco mine", L"Attacco dei vermi", L"Numero di rimbalzi" },
+        { "nl", L"Leger des Twijfels", L"Tover Kogel", L"Mijnenregen", L"Wormenaanval", L"Aantal stuiters" },
+        { "pl", L"Armia Zbawienia", L"Magiczny pocisk", L"Nalot minowy", L"Nalot robak\u00f3w", L"Liczba odbi\u0107" },
+        { "pt", L"Ex\u00e9rcito de Resgate", L"Bala M\u00e1gica", L"Ataque de Minas", L"Ataque Minhoca", L"N\u00famero de ressaltos" },
+        { "pt-br", L"Ex\u00e9rcito da Salva\u00e7\u00e3o", L"Bala M\u00e1gica", L"Ataque de Minas", L"Ataque de Minhocas", L"N\u00famero de quiques" },
         { "ru", L"\u0410\u0440\u043c\u0438\u044f \u0441\u043f\u0430\u0441\u0435\u043d\u0438\u044f",
             L"\u0412\u043e\u043b\u0448\u0435\u0431\u043d\u0430\u044f \u043f\u0443\u043b\u044f",
+            L"\u041c\u0438\u043d\u043d\u044b\u0439 \u0443\u0434\u0430\u0440",
+            L"\u0423\u0434\u0430\u0440 \u0447\u0435\u0440\u0432\u0435\u0439",
             L"\u0427\u0438\u0441\u043b\u043e \u043e\u0442\u0441\u043a\u043e\u043a\u043e\u0432" },
-        { "sv", L"Fr\u00e4lsningsarm\u00e9n", L"Magisk Kula", L"Antal studsar" },
+        { "sv", L"Fr\u00e4lsningsarm\u00e9n", L"Magisk Kula", L"Minangrepp", L"Maskangrepp", L"Antal studsar" },
     };
     for (const auto& translation : translations)
     {
         SW::SetLanguage(translation.code);
         Check(SW::strings.strSalvationArmy == translation.salvationArmy &&
             SW::strings.strMagicBullet == translation.magicBullet &&
+            SW::strings.strMineStrike == translation.mineStrike &&
+            SW::strings.strWormStrike == translation.wormStrike &&
             SW::strings.strNoBounces == translation.noBounces,
-            "native menu translations and No. bounces labels match current names and preserve Unicode");
+            "native menu translations, Mine/Worm Strike and No. bounces labels match and preserve Unicode");
         for (const auto& weapon : SW::Weapons)
-            Check(!weapon.name->empty(), "all eight translated weapon captions are populated");
+            Check(!weapon.name->empty(), "all ten translated weapon captions are populated");
     }
     SW::SetLanguage("es");
     Check(SW::strings.strCarpetBomb == L"Bomba Carpet", "Spanish Carpet Bomb has no leading space");
@@ -102,13 +108,13 @@ static void SchemeTests()
             SW::secretStocks[i] = (stock + i) % 100;
         const auto stocks = SW::secretStocks;
         Check(SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "save payload");
-        Check(ftell(stream) == 0x1535, "extension file length");
+        Check(ftell(stream) == 0x1547, "extension file length");
         fflush(stream);
         fseek(stream, 0x14e0, SEEK_SET);
-        std::array<BYTE, 85> trailer{};
+        std::array<BYTE, 103> trailer{};
         Check(fread(trailer.data(), 1, trailer.size(), stream) == trailer.size(), "read saved trailer");
         Check(memcmp(trailer.data(), "PLUS", 4) == 0, "PLUS signature at native payload end");
-        const size_t groupOffsets[]{0,14,23,33,43,53,62,69};
+        const size_t groupOffsets[]{0,14,23,33,43,53,62,69,81,90};
         Check(trailer[17] == SW::Settings::Get(SW::secretProperties,0,SW::Settings::OverrideFuse),
             "Salvation Army fuse occupies 0x14F1 immediately after Cluster damage");
         Check(trailer[0x24] == SW::Settings::Get(SW::secretProperties,2,SW::Settings::Bounces) &&
@@ -120,13 +126,17 @@ static void SchemeTests()
             Check(trailer[offset] == stocks[i],"each weapon group starts with one stock byte");
             const size_t propertyOffset=SW::Settings::Weapons[i].offset;
             const size_t end=i+1<stocks.size() ? SW::Settings::Weapons[i+1].offset : SW::Settings::ByteCount;
-            Check(!memcmp(trailer.data()+offset+1,SW::secretProperties.data()+propertyOffset,end-propertyOffset),
-                "each weapon's properties immediately follow its one-byte stock in frontend order");
+            if (i < SW::NativeSecretWeaponCount)
+                Check(!memcmp(trailer.data()+offset+1,SW::secretProperties.data()+propertyOffset,end-propertyOffset),
+                    "each native secret weapon's properties immediately follow its one-byte stock in frontend order");
+            else
+                Check(!memcmp(trailer.data()+offset,SW::secretProperties.data()+propertyOffset,end-propertyOffset),
+                    "Mine Strike and Worm Strike store stock and properties contiguously after secret weapons");
         }
         fseek(stream, 24, SEEK_SET);
         SW::secretStocks.fill(8);
         Check(SW::ReadFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "load payload");
-        Check(SW::secretStocks == stocks, "round trip all eight independent stocks");
+        Check(SW::secretStocks == stocks, "round trip all ten independent stocks");
         Check(memcmp(payload, expected.data(), expected.size()) == 0, "native records unchanged");
         fclose(stream);
     }
@@ -136,11 +146,11 @@ static void SchemeTests()
         Check(fopen_s(&stream, "Release/secret-weapons-test.wep", "w+b") == 0, "open legacy fixture");
         fwrite(expected.data(), 1, expected.size() - (malformed == 5 ? 1 : 0), stream);
         SW::SchemeExtension extension{};
-        std::array<uint32_t,8> savedStocks{}; savedStocks.fill(7);
+        std::array<uint32_t, 10> savedStocks{}; savedStocks.fill(7);
         extension.values=SW::EncodeSchemeValues(savedStocks,SW::Settings::Defaults());
         if (malformed == 1) extension.magic[0] = 'X';
         if (malformed == 2) extension.values.front() = 100;
-        if (malformed == 3) extension.values[69] = 100;
+        if (malformed == 3) extension.values[90] = 100;
         if (malformed >= 1 && malformed <= 4)
             fwrite(&extension, 1, malformed == 4 ? 8 : sizeof(extension), stream);
         fflush(stream);
@@ -151,11 +161,41 @@ static void SchemeTests()
         if(malformed==2 || malformed==3)
         {
             expectedStocks.fill(7);
-            expectedStocks[malformed==2 ? 0 : 7]=0;
+            expectedStocks[malformed==2 ? 0 : 9]=0;
         }
         if(malformed==4) expectedStocks[0]=7;
         Check(SW::secretStocks==expectedStocks,"missing or invalid stock bytes default without discarding valid stocks");
         fclose(stream);
+    }
+    {
+        // Legacy 8-weapon compact .wep (5,429 bytes: 4-byte PLUS + 81 native-secret bytes)
+        // must preserve Mine Strike and Worm Strike defaults rather than zeroing them.
+        FILE* legacy8 = nullptr;
+        Check(fopen_s(&legacy8, "Release/secret-weapons-test.wep", "w+b") == 0, "open legacy 8-weapon fixture");
+        fwrite(expected.data(), 1, expected.size(), legacy8);
+        SW::SchemeExtension ext{};
+        memcpy(ext.magic, "PLUS", 4);
+        std::array<uint32_t, 10> savedStocks{};
+        savedStocks.fill(4);
+        ext.values = SW::EncodeSchemeValues(savedStocks, SW::Settings::Defaults());
+        fwrite(&ext, 1, 4 + 81, legacy8);
+        fflush(legacy8);
+        rewind(legacy8);
+        SW::secretStocks.fill(9);
+        SW::secretProperties = {};
+        SW::ReadFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, legacy8);
+        for (size_t i = 0; i < 8; ++i)
+            Check(SW::secretStocks[i] == 4, "legacy 8-weapon compact .wep preserves native secret stocks");
+        Check(SW::secretStocks[8] == 0 && SW::secretStocks[9] == 0, "legacy 8-weapon compact .wep defaults custom stocks to 0");
+        const auto defaults = SW::Settings::Defaults();
+        for (size_t i = 8; i < 10; ++i)
+            for (size_t f = 0; f < SW::Settings::Weapons[i].count; ++f)
+            {
+                const auto p = SW::Settings::Weapons[i].properties[f];
+                Check(SW::Settings::Get(SW::secretProperties, i, p) == SW::Settings::Get(defaults, i, p),
+                    "legacy 8-weapon compact .wep preserves custom weapon property defaults");
+            }
+        fclose(legacy8);
     }
     FILE* stream = nullptr;
     Check(fopen_s(&stream, "Release/secret-weapons-test.wep", "w+b") == 0, "open unrelated fixture");
@@ -244,7 +284,7 @@ static void NetworkTests()
                 std::vector<BYTE> game(0xcf0, 0);
                 SW::PrepareWeaponStocks(game.data(), nullptr, 0);
                 for (int team = 0; team < 6; ++team)
-                    for (size_t i = 0; i < SW::Weapons.size(); ++i)
+                    for (size_t i = 0; i < SW::NativeSecretWeaponCount; ++i)
                         Check(game[SW::GameObjectHeaderSize + SW::Weapons[i].stockOffset + team * SW::TeamStride] ==
                             (hostStocks[i] == 10 ? 0xff : hostStocks[i]), "client game.dat stock matches host for every team");
             }
@@ -306,6 +346,7 @@ static void StockTests()
     constexpr std::array<size_t, 8> offsets{ 0x49e, 0x49f, 0x4a2, 0x4a3, 0x4a6, 0x4a7, 0x4aa, 0x4ab };
     for (size_t i = 0; i < offsets.size(); ++i)
         Check(SW::Weapons[i].stockOffset == offsets[i], "catalog matches supplied stock offsets");
+    Check(SW::Weapons[8].stockOffset == 0 && SW::Weapons[9].stockOffset == 0, "Mine Strike and Worm Strike do not use game.dat slots");
     SW::originalPrepareStocks = reinterpret_cast<SW::PrepareStocks>(NativePrepare);
     for (int stock : { 0, 1, 9, 10, 11, 98, 99 })
     {
@@ -318,7 +359,7 @@ static void StockTests()
             for (size_t slot = 0x47b; slot < 0x47b + 49; ++slot)
             {
                 BYTE expected = 0;
-                for (size_t i = 0; i < SW::Weapons.size(); ++i)
+                for (size_t i = 0; i < SW::NativeSecretWeaponCount; ++i)
                     if (slot == SW::Weapons[i].stockOffset)
                         expected = SW::secretStocks[i] == 10 ? 0xff : static_cast<BYTE>(SW::secretStocks[i]);
                 Check(object[0x1c + slot + team * 0x108] == expected, "all secret team offsets and untouched native stock slots");
@@ -327,15 +368,15 @@ static void StockTests()
         }
         SW::PrepareWeaponStocks(object.data(), nullptr, 1);
         for (size_t team = 0; team < 6; ++team)
-            for (size_t i = 0; i < SW::Weapons.size(); ++i)
+            for (size_t i = 0; i < SW::NativeSecretWeaponCount; ++i)
                 Check(object[0x1c + SW::Weapons[i].stockOffset + team * 0x108] ==
                     (SW::secretStocks[i] == 10 ? 0xff : SW::secretStocks[i] * 2), "stock replenishment for every weapon and team");
         cheat = true;
         SW::secretStocks.fill(0);
         SW::PrepareWeaponStocks(object.data(), nullptr, -23);
         for (size_t team = 0; team < 6; ++team)
-            for (const auto& weapon : SW::Weapons)
-                Check(object[0x1c + weapon.stockOffset + team * 0x108] == 0xff, "all-weapons cheat preserved");
+            for (size_t i = 0; i < SW::NativeSecretWeaponCount; ++i)
+                Check(object[0x1c + SW::Weapons[i].stockOffset + team * 0x108] == 0xff, "all-weapons cheat preserved");
         cheat = false;
     }
 }
@@ -361,16 +402,18 @@ static void PartialSchemeTests()
     auto payload=SW::image+0x187648;
     const std::vector<BYTE> native(payload,payload+SW::NativeSchemePayloadSize);
     const BYTE header[24]{};
-    std::array<uint32_t,8> stocks{};
+    std::array<uint32_t, 10> stocks{};
     for(size_t i=0;i<stocks.size();++i) stocks[i]=11+static_cast<uint32_t>(i);
     auto properties=PropertyPattern();
     S::Set(properties,7,S::HomingDelay,1234); S::Set(properties,7,S::HomingTime,8765);
+    S::Set(properties,8,S::Stock,static_cast<int>(stocks[8]));
+    S::Set(properties,9,S::Stock,static_cast<int>(stocks[9]));
     SW::SchemeExtension extension{};
     extension.values=SW::EncodeSchemeValues(stocks,properties);
     std::vector<BYTE> bytes(sizeof(extension)+3,0xA5);
     memcpy(bytes.data(),&extension,sizeof(extension));
     const auto defaults=S::Defaults();
-    const size_t groupOffsets[]{0,14,23,33,43,53,62,69};
+    const size_t groupOffsets[]{0,14,23,33,43,53,62,69,81,90};
     for(size_t length=0;length<=bytes.size();++length)
     {
         FILE* file=nullptr;
@@ -386,7 +429,7 @@ static void PartialSchemeTests()
         if(length==36)
         {
             // This exact total size is reserved for 1.7.1, even for a compact prefix.
-            for(size_t i=0;i<stocks.size();++i)
+            for(size_t i=0;i<SW::NativeSecretWeaponCount;++i)
             {
                 uint32_t value=0;
                 for(size_t b=0;b<4;++b) value|=uint32_t(bytes[4+i*4+b])<<(8*b);
@@ -401,17 +444,22 @@ static void PartialSchemeTests()
                 if(stockOffset<length && bytes[stockOffset]<=99) expectedStocks[i]=bytes[stockOffset];
                 const size_t begin=S::Weapons[i].offset;
                 const size_t end=i+1<stocks.size() ? S::Weapons[i+1].offset : S::ByteCount;
-                for(size_t j=0;j<end-begin && stockOffset+1+j<length;++j)
-                    expectedProperties[begin+j]=bytes[stockOffset+1+j];
+                const size_t propStart = i < SW::NativeSecretWeaponCount ? stockOffset + 1 : stockOffset;
+                for(size_t j=0;j<end-begin && propStart+j<length;++j)
+                    expectedProperties[begin+j]=bytes[propStart+j];
             }
         }
         Check(SW::secretStocks==expectedStocks && SW::secretProperties==expectedProperties,
             "compact prefixes default missing bytes while reserving exact 1.7.1 size");
         Check(!memcmp(payload,native.data(),native.size()),"file decoding preserves native weapon bytes");
         if(length==0) Check(SW::secretProperties==defaults,"vanilla file uses native secret defaults");
-        if(length==sizeof(extension)-1)
-            Check(S::Get(SW::secretProperties,7,S::HomingTime)==9789 && SW::secretStocks==stocks,
-                "compact partial homing word retains available byte and defaults missing byte");
+        if(length==84)
+            Check(S::Get(SW::secretProperties,7,S::HomingTime)==9789 && SW::secretStocks[7]==stocks[7] && SW::secretStocks[8]==0 && SW::secretStocks[9]==0,
+                "compact partial homing word retains available byte and defaults missing custom weapons");
+        if(length==85)
+            Check(SW::secretStocks[8]==0 && SW::secretStocks[9]==0 &&
+                S::Get(SW::secretProperties,8,S::BombDamage)==50 && S::Get(SW::secretProperties,9,S::BombDamage)==30,
+                "previous 85-byte 8-weapon .wep files default Mine Strike and Worm Strike cleanly");
     }
     SW::SchemeExtension171 legacy{{'P','L','U','S'},{{0,1,9,10,11,98,99,42}}};
     std::vector<BYTE> legacyBytes(sizeof(legacy)+1,0);
@@ -427,26 +475,28 @@ static void PartialSchemeTests()
         SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,file); fclose(file);
         if(extra==0)
         {
-            Check(SW::secretStocks==legacy.stocks && SW::secretProperties==defaults,
+            decltype(SW::secretStocks) expectedLegacy{};
+            std::copy_n(legacy.stocks.begin(), legacy.stocks.size(), expectedLegacy.begin());
+            Check(SW::secretStocks==expectedLegacy && SW::secretProperties==defaults,
                 "exact 5380-byte 1.7.1 file loads eight DWORD stocks and defaults new properties");
             FILE* upgraded=nullptr; Check(tmpfile_s(&upgraded)==0 && upgraded,"open upgraded scheme fixture");
             fwrite(header,1,sizeof(header),upgraded);
             SW::WriteFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded);
-            Check(ftell(upgraded)==5429,"saving 1.7.1 scheme upgrades to current compact size");
+            Check(ftell(upgraded)==5447,"saving 1.7.1 scheme upgrades to current compact size");
             fseek(upgraded,sizeof(header),SEEK_SET);
             SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
             SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded); fclose(upgraded);
-            Check(SW::secretStocks==legacy.stocks && SW::secretProperties==defaults,"1.7.1 to current round trip preserves stocks");
+            Check(SW::secretStocks==expectedLegacy && SW::secretProperties==defaults,"1.7.1 to current round trip preserves stocks");
         }
-        else Check(SW::secretStocks!=legacy.stocks,"1.7.1 decoder requires exactly 5380 bytes");
+        else Check(!std::equal(legacy.stocks.begin(), legacy.stocks.end(), SW::secretStocks.begin()),"1.7.1 decoder requires exactly 5380 bytes");
     }
-    stocks[2]=100; S::Set(properties,0,S::Remembered,2); S::Set(properties,7,S::HomingDelay,10001);
+    stocks[2]=100; stocks[8]=100; S::Set(properties,0,S::Remembered,2); S::Set(properties,7,S::HomingDelay,10001);
     extension.values=SW::EncodeSchemeValues(stocks,properties);
     FILE* file=nullptr; Check(tmpfile_s(&file)==0 && file,"open invalid compact field fixture");
     fwrite(header,1,sizeof(header),file); fwrite(native.data(),1,native.size(),file);
     fwrite(&extension,1,sizeof(extension),file); fseek(file,sizeof(header),SEEK_SET);
     SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,file); fclose(file);
-    stocks[2]=0; S::Set(properties,0,S::Remembered,0); S::Set(properties,7,S::HomingDelay,100);
+    stocks[2]=0; stocks[8]=0; S::Set(properties,8,S::Stock,0); S::Set(properties,0,S::Remembered,0); S::Set(properties,7,S::HomingDelay,100);
     Check(SW::secretStocks==stocks && SW::secretProperties==properties,"invalid compact fields default independently");
     puts("PASS: vanilla, exact 1.7.1 size, compact grouped stocks/properties, upgrade saves, short prefixes and future trailing bytes");
 }
@@ -516,9 +566,15 @@ static void PropertyTests()
 {
     namespace S = SW::Settings;
     const auto pattern = PropertyPattern();
-    Check(S::Valid(pattern) && pattern.size() == 73 && S::FileOffset == 0x20 && S::FileSize == 105, "property ranges and exact grouped contract");
-    Check(sizeof(SW::NetworkExtension) == 109 && SW::NetworkPacket{}.size() == 1709, "lobby weapon packet carries 73-byte property block");
-    const size_t offsets[]{0,13,21,30,39,48,56,62};
+    Check(S::Valid(pattern) && pattern.size() == 91 && S::FileOffset == 0x20 && S::FileSize == 123, "property ranges and exact grouped contract");
+    Check(sizeof(SW::NetworkExtension) == 127 && SW::NetworkPacket{}.size() == 1727, "lobby weapon packet carries 91-byte property block");
+    const size_t offsets[]{0,13,21,30,39,48,56,62,73,82};
+    Check(S::Weapons[8].id == 49 && S::Weapons[9].id == 50 &&
+        S::FileOffset + S::Weapons[8].offset == 0x69 && S::FileOffset + S::Weapons[9].offset == 0x72 &&
+        0x14E4 + SW::SchemeGroupOffset(8) == 0x1535 && 0x14E4 + SW::SchemeGroupOffset(9) == 0x153E &&
+        S::Default(49, S::Bomblets) == 5 && S::Default(49, S::BombDamage) == 50 &&
+        S::Default(50, S::Bomblets) == 5 && S::Default(50, S::BombDamage) == 30,
+        "Mine Strike (49) precedes Worm Strike (50) immediately after secret weapons in .wep and extended.dat");
     Check(S::Weapons[0].count==13 && S::Weapons[0].properties[11]==S::ClusterDamage &&
         S::Weapons[0].properties[12]==S::OverrideFuse && S::Default(35,S::OverrideFuse)==10 &&
         S::Default(43,S::OverrideFuse)==20 && S::Default(43,S::CrateAmmo)==5 && S::Default(35,S::CrateAmmo)==1,
@@ -540,6 +596,7 @@ static void PropertyTests()
     FILE* file=nullptr;
     Check(tmpfile_s(&file)==0 && file, "open property scheme fixture");
     SW::secretProperties=pattern;
+    SW::SyncCustomStocksFromProperties();
     auto payload=SW::image+0x187648;
     SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, file);
     Check(ftell(file)==static_cast<long>(SW::NativeSchemePayloadSize+sizeof(SW::SchemeExtension)), "scheme carries every property byte");
@@ -787,9 +844,9 @@ static void EditorTests()
             static_cast<long>(GetWindowLongPtrW(window, GWL_EXSTYLE)),
             static_cast<long>(GetWindowLongPtrW(container, GWL_EXSTYLE)));
     Check(editor != nullptr, "attach secret panel");
-    Check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 46, "append eight weapons");
+    Check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 48, "append ten weapons");
     SW::Attach(object.data());
-    Check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 46, "no duplicate attachment");
+    Check(SendMessageW(list, LB_GETCOUNT, 0, 0) == 48, "no duplicate attachment");
     Check(GetWindowLongW(editor->slider, GWL_STYLE) & TBS_TOP, "upward thumb with ticks above");
     const std::array<HWND, 3> generatedStockControls{
         GetDlgItem(editor->panel, 5000), editor->slider, editor->value };
@@ -892,6 +949,7 @@ static void EditorTests()
         HWND previousProperty=editor->slider;
         for(size_t field=0;field<definition.count;++field)
         {
+            if(definition.properties[field]==SW::Settings::Stock) continue;
             const HWND input=editor->propertyControls[definition.properties[field]];
             Check(GetNextDlgTabItem(editor->panel,previousProperty,FALSE)==input,
                 "serialized property order matches frontend keyboard order");
@@ -901,6 +959,7 @@ static void EditorTests()
         }
         for (size_t p=0; p<SW::Settings::None; ++p)
         {
+            if(p==SW::Settings::Stock) continue;
             bool present=false;
             for(size_t f=0; f<definition.count; ++f) if(definition.properties[f]==p) present=true;
             Check(((GetWindowLongW(editor->propertyControls[p],GWL_STYLE)&WS_VISIBLE)!=0)==present,
@@ -909,6 +968,7 @@ static void EditorTests()
         for (size_t f=0; f<definition.count; ++f)
         {
             const auto property=definition.properties[f];
+            if(property==SW::Settings::Stock) continue;
             HWND input=editor->propertyControls[property];
             const int value=property==SW::Settings::Remembered ? 1 : SW::Settings::Width(property)==2 ? 8765 :
                 property==SW::Settings::OverrideFuse ? 27 : property==SW::Settings::LandSinkRate ? 255 : SW::Settings::Minimum(property);
@@ -967,12 +1027,12 @@ static void EditorTests()
     SendMessageW(list, LB_GETTEXT, 40, reinterpret_cast<LPARAM>(refreshedName));
     Check(wcscmp(refreshedName, L"Ataque Ovelhas") == 0, "language update refreshes an existing editor with Portuguese names");
     SendMessageW(list, LB_GETTEXT, 0, reinterpret_cast<LPARAM>(refreshedName));
-    Check(wcscmp(refreshedName, L"Native weapon") == 0 && SendMessageW(list, LB_GETCOUNT, 0, 0) == 46,
+    Check(wcscmp(refreshedName, L"Native weapon") == 0 && SendMessageW(list, LB_GETCOUNT, 0, 0) == 48,
         "language update preserves native weapon names and list size");
     Check(SW::secretStocks == stocksBeforeLanguage && nameLoadCalls == nameLoadsBeforeLanguage &&
         SendMessageW(list, LB_GETCURSEL, 0, 0) == selectionBeforeLanguage &&
-        SendMessageW(list, LB_GETTOPINDEX, 0, 0) == topBeforeLanguage && editor->secretSelected && editor->secretIndex == 7 &&
-        SendMessageW(editor->slider, TBM_GETPOS, 0, 0) == 8,
+        SendMessageW(list, LB_GETTOPINDEX, 0, 0) == topBeforeLanguage && editor->secretSelected && editor->secretIndex == 9 &&
+        SendMessageW(editor->slider, TBM_GETPOS, 0, 0) == 10,
         "language update preserves stocks, scheme state, selected weapon and scroll position");
     Check(IsWindowEnabled(defaultButton), "stock changes enable Default");
     Check(strcmp(*reinterpret_cast<const char**>(SW::image + 0x187644), "User defined") == 0 && nameLoadCalls > 0,
@@ -1006,7 +1066,7 @@ static void EditorTests()
     rewind(reloadFixture);
     const int beforeReload = nameLoadCalls;
     Check(SW::ReadFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, reloadFixture) == 38 &&
-        SW::secretStocks == savedStocks && SendMessageW(editor->slider, TBM_GETPOS, 0, 0) == 8 &&
+        SW::secretStocks == savedStocks && SendMessageW(editor->slider, TBM_GETPOS, 0, 0) == 10 &&
         nameLoadCalls == beforeReload, "saved scheme reload refreshes panel without marking it User defined");
     fclose(reloadFixture);
     SW::secretStocks.fill(6);
@@ -1217,6 +1277,7 @@ static void EditorTests()
             for(size_t f=0;f<definition.count;++f)
             {
                 const auto property=definition.properties[f];
+                if(property==SW::Settings::Stock) continue;
                 GetWindowTextW(editor->propertyLabels[property],actual,512);
                 if(property==SW::Settings::Bounces)
                 {

@@ -307,11 +307,13 @@ static void LaunchTests()
             "Fort Mode occupies exactly extended.dat byte 0x1F");
         SW::Settings::Bytes properties;
         Check(Read(properties.data(),1,properties.size(),sidecar)==properties.size() && properties==SW::Properties(),
-            "seventy-three weapon-group bytes follow Fort Mode in frontend order");
-        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==105, "sidecar byte order and exact length");
+            "ninety-one weapon-group bytes follow Fort Mode in frontend order");
+        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==123, "sidecar byte order and exact length");
         Check(fseek(sidecar, 0x3d, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 2, SW::Settings::Bounces) &&
-            fseek(sidecar, 0x46, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 3, SW::Settings::Bounces),
-            "Sheep Strike and Carpet Bomb No. bounces occupy extended.dat bytes 0x3D and 0x46");
+            fseek(sidecar, 0x46, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 3, SW::Settings::Bounces) &&
+            fseek(sidecar, 0x69, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 8, SW::Settings::Stock) &&
+            fseek(sidecar, 0x72, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 9, SW::Settings::Stock),
+            "Sheep Strike/Carpet Bomb No. bounces and Mine Strike/Worm Strike stocks occupy documented extended.dat offsets");
         fclose(sidecar);
         auto native = static_cast<FILE*>(Open(gamePath, "rb"));
         std::vector<BYTE> restored(0xcd4);
@@ -336,7 +338,7 @@ static void LaunchTests()
     Check(GetFileAttributesA("Release/extended-options-launch/extended.dat.tmp") == INVALID_FILE_ATTRIBUTES,
         "failed sidecar leaves no partial file");
     RemoveDirectoryA(sidecarPath);
-    puts("PASS: 105-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
+    puts("PASS: 123-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
 }
 
 static std::vector<BYTE> sent;

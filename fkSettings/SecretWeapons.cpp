@@ -23,7 +23,8 @@ namespace Settings = SecretWeaponSettings;
 namespace
 {
     constexpr int NativeWeaponCount = 38;
-    constexpr size_t SecretWeaponCount = 8;
+    constexpr size_t NativeSecretWeaponCount = Settings::NativeSecretWeaponCount;
+    constexpr size_t SecretWeaponCount = Settings::WeaponCount;
     constexpr size_t WeaponRecordSize = 0x8c;
     constexpr size_t NativeSchemePayloadSize = NativeWeaponCount * WeaponRecordSize;
     WeaponStrings strings = MakeWeaponStrings("en");
@@ -42,6 +43,8 @@ namespace
         { 0x4a7, &strings.strConcreteDonkey },
         { 0x4aa, &strings.strNuclearBomb },
         { 0x4ab, &strings.strMagicBullet },
+        { 0, &strings.strMineStrike },
+        { 0, &strings.strWormStrike },
     }};
     constexpr size_t GameObjectHeaderSize = 0x1c;
     constexpr size_t TeamStride = 0x108;
@@ -153,11 +156,12 @@ namespace
 
     int LabelId(Settings::Property property)
     {
-        static_assert(Settings::None == 19, "Update LabelId when adding properties");
+        static_assert(Settings::None == 20, "Update LabelId when adding properties");
         // No. bounces has no vanilla string or hint ID; use an unused range so
         // the native cursor handler's (controlId + 500) lookup cannot hit an
         // unrelated frontend resource string.
         if (property == Settings::Bounces) return BouncesControlId;
+        if (property == Settings::Stock) return 5000;
         const int ids[] = {5040,5005,5010,5015,5025,5035,5045,5050,5160,5165,5075,5090,5080,5085,5095,5055,5060,2077};
         return ids[property];
     }
@@ -289,6 +293,7 @@ namespace
         for (size_t field = 0; field < weapon.count; ++field)
         {
             const auto property = weapon.properties[field];
+            if (property == Settings::Stock) continue;
             for (size_t part = 0; part < 3; ++part)
             {
                 if (property == Settings::Remembered && part == 2) continue;
@@ -309,7 +314,7 @@ namespace
         if (switchingWeapon)
             for (size_t p = 0; p < Settings::None; ++p)
                 for (HWND control : {editor.propertyLabels[p], editor.propertyControls[p], editor.propertyValues[p]})
-                    SetVisibleIfChanged(control, false);
+                    if (control) SetVisibleIfChanged(control, false);
         editor.layoutWeapon = editor.secretIndex;
         editor.scroll = targetScroll;
         const HWND stockControls[] = {GetDlgItem(editor.panel, 5000), editor.slider, editor.value};
@@ -326,6 +331,7 @@ namespace
         for (size_t field = 0; field < weapon.count; ++field)
         {
             const auto property = weapon.properties[field];
+            if (property == Settings::Stock) continue;
             const int value = Settings::Get(secretProperties, editor.secretIndex, property);
             const HWND label = editor.propertyLabels[property];
             const HWND control = editor.propertyControls[property];
@@ -551,7 +557,7 @@ namespace
         if (message == WM_HSCROLL || (message == WM_COMMAND && HIWORD(wParam) == BN_CLICKED))
         {
             for (size_t p = 0; p < Settings::None; ++p)
-                if (reinterpret_cast<HWND>(lParam) == editor.propertyControls[p])
+                if (editor.propertyControls[p] && reinterpret_cast<HWND>(lParam) == editor.propertyControls[p])
                 {
                     const auto property = static_cast<Settings::Property>(p);
                     const auto& weapon = Settings::Weapons[editor.secretIndex];
@@ -595,6 +601,8 @@ namespace
             if (stock != secretStocks[editor.secretIndex])
             {
                 secretStocks[editor.secretIndex] = stock;
+                if (editor.secretIndex >= NativeSecretWeaponCount)
+                    Settings::Set(secretProperties, editor.secretIndex, Settings::Stock, static_cast<int>(stock));
                 const auto text = stock == 10 ? NativeText(4950) : std::to_wstring(stock);
                 SetTextIfChanged(editor.value, text.c_str());
                 // Stock is already in our backing state. The native dirty flag
@@ -753,6 +761,7 @@ namespace
         for (size_t p = 0; p < Settings::None; ++p)
         {
             const auto property = static_cast<Settings::Property>(p);
+            if (property == Settings::Stock) continue;
             const int id = LabelId(property);
             editor->propertyLabels[p] = create(L"STATIC", L"", 0, stockRects[0], id);
             editor->propertyControls[p] = create(property == Settings::Remembered ? L"BUTTON" : TRACKBAR_CLASSW,
@@ -893,9 +902,25 @@ namespace
                 (size == 1 && count == NativeSchemePayloadSize));
     }
 
+    void SyncCustomStocksToProperties()
+    {
+        for (size_t i = NativeSecretWeaponCount; i < SecretWeaponCount; ++i)
+            Settings::Set(secretProperties, i, Settings::Stock, static_cast<int>(secretStocks[i]));
+    }
+
+    void SyncCustomStocksFromProperties()
+    {
+        for (size_t i = NativeSecretWeaponCount; i < SecretWeaponCount; ++i)
+            secretStocks[i] = static_cast<uint32_t>(Settings::Get(secretProperties, i, Settings::Stock));
+    }
+
     // .wep values are grouped by weapon: one stock byte, then its properties.
-    using SchemeValues = std::array<BYTE, SecretWeaponCount + Settings::ByteCount>;
-    size_t SchemeGroupOffset(size_t weapon) { return Settings::Weapons[weapon].offset + weapon; }
+    // Custom weapons (IDs 49+) already carry Stock as their first property byte.
+    using SchemeValues = std::array<BYTE, NativeSecretWeaponCount + Settings::ByteCount>;
+    size_t SchemeGroupOffset(size_t weapon)
+    {
+        return Settings::Weapons[weapon].offset + (weapon < NativeSecretWeaponCount ? weapon : NativeSecretWeaponCount);
+    }
     size_t PropertyGroupSize(size_t weapon)
     {
         return (weapon + 1 < Settings::WeaponCount ? Settings::Weapons[weapon + 1].offset : Settings::ByteCount)
@@ -908,8 +933,16 @@ namespace
         for (size_t i = 0; i < SecretWeaponCount; ++i)
         {
             const size_t offset = SchemeGroupOffset(i);
-            bytes[offset] = static_cast<BYTE>(stocks[i]);
-            memcpy(bytes.data() + offset + 1, properties.data() + Settings::Weapons[i].offset, PropertyGroupSize(i));
+            if (i < NativeSecretWeaponCount)
+            {
+                bytes[offset] = static_cast<BYTE>(stocks[i]);
+                memcpy(bytes.data() + offset + 1, properties.data() + Settings::Weapons[i].offset, PropertyGroupSize(i));
+            }
+            else
+            {
+                memcpy(bytes.data() + offset, properties.data() + Settings::Weapons[i].offset, PropertyGroupSize(i));
+                bytes[offset] = static_cast<BYTE>(stocks[i]);
+            }
         }
         return bytes;
     }
@@ -917,24 +950,26 @@ namespace
     struct SchemeExtension171
     {
         char magic[4];
-        std::array<uint32_t, SecretWeaponCount> stocks;
+        std::array<uint32_t, NativeSecretWeaponCount> stocks;
     };
     struct SchemeExtension
     {
         char magic[4] = {'P','L','U','S'};
         SchemeValues values = EncodeSchemeValues({}, Settings::Defaults());
     };
-    // Lobby packets retain their existing format independently of .wep files.
+    // Lobby packets retain their existing format independently of .wep files:
+    // the 8 native secret stock DWORDs precede the complete property block,
+    // which includes custom weapons (Mine Strike, Worm Strike) with their stock bytes.
     struct NetworkExtension
     {
         char magic[4];
-        std::array<uint32_t, SecretWeaponCount> stocks;
+        std::array<uint32_t, NativeSecretWeaponCount> stocks;
         Settings::Bytes properties = Settings::Defaults();
     };
     #pragma pack(pop)
     static_assert(sizeof(SchemeExtension171) == 36, "1.7.1 is PLUS and eight stock DWORDs");
-    static_assert(sizeof(SchemeExtension) == 85, "Current .wep is PLUS and 81 grouped value bytes");
-    static_assert(sizeof(NetworkExtension) == 109, "Lobby extension carries stocks and all weapon properties");
+    static_assert(sizeof(SchemeExtension) == 103, "Current .wep is PLUS and 99 grouped value bytes");
+    static_assert(sizeof(NetworkExtension) == 127, "Lobby extension carries stocks and all weapon properties");
 
     bool ValidNetworkExtension(const NetworkExtension& extension)
     {
@@ -947,8 +982,15 @@ namespace
         for (size_t i = 0; i < SecretWeaponCount; ++i)
         {
             const size_t offset = SchemeGroupOffset(i);
-            if (values[offset] <= MaximumStock) secretStocks[i] = values[offset];
-            memcpy(properties.data() + Settings::Weapons[i].offset, values.data() + offset + 1, PropertyGroupSize(i));
+            if (i < NativeSecretWeaponCount)
+            {
+                if (values[offset] <= MaximumStock) secretStocks[i] = values[offset];
+                memcpy(properties.data() + Settings::Weapons[i].offset, values.data() + offset + 1, PropertyGroupSize(i));
+            }
+            else
+            {
+                memcpy(properties.data() + Settings::Weapons[i].offset, values.data() + offset, PropertyGroupSize(i));
+            }
         }
         for (const auto& weapon : Settings::Weapons)
             for (size_t field = 0; field < weapon.count; ++field)
@@ -959,6 +1001,7 @@ namespace
                 if (value >= Settings::Minimum(property) && value <= Settings::Maximum(property))
                     Settings::Write(secretProperties, offset, property, value);
             }
+        SyncCustomStocksFromProperties();
     }
 
     constexpr uint32_t WeaponSchemePacketType = 0x18;
@@ -977,10 +1020,11 @@ namespace
     bool ExtendWeaponPacket(const void* packet, uint32_t length, ExtendedWeaponPacket& extended)
     {
         if (length != NativeWeaponPacketSize || !IsWeaponPacket(packet, length)) return false;
+        SyncCustomStocksToProperties();
         memcpy(extended.data(), packet, NativeWeaponPacketSize);
         NetworkExtension extension = {};
         memcpy(extension.magic, "PLUS", 4);
-        extension.stocks = secretStocks;
+        std::copy_n(secretStocks.begin(), NativeSecretWeaponCount, extension.stocks.begin());
         extension.properties = secretProperties;
         memcpy(extended.data() + NativeWeaponPacketSize, &extension, sizeof(extension));
         return true;
@@ -1000,7 +1044,12 @@ namespace
             {
                 NetworkExtension extension{};
                 memcpy(&extension, static_cast<const BYTE*>(packet) + NativeWeaponPacketSize, payloadLength - NativeWeaponPacketSize);
-                if (ValidNetworkExtension(extension)) { secretStocks = extension.stocks; secretProperties = extension.properties; }
+                if (ValidNetworkExtension(extension))
+                {
+                    std::copy_n(extension.stocks.begin(), NativeSecretWeaponCount, secretStocks.begin());
+                    secretProperties = extension.properties;
+                    SyncCustomStocksFromProperties();
+                }
             }
         }
         receive(object, sender, packet, static_cast<uint32_t>(NativeWeaponPacketSize));
@@ -1028,13 +1077,14 @@ namespace
                     {
                         SchemeExtension171 legacy{};
                         memcpy(&legacy, bytes.data(), sizeof(legacy));
-                        for (size_t i = 0; i < secretStocks.size(); ++i)
+                        for (size_t i = 0; i < legacy.stocks.size(); ++i)
                             if (legacy.stocks[i] <= MaximumStock) secretStocks[i] = legacy.stocks[i];
                     }
                     else
                     {
                         SchemeExtension extension{};
-                        // Preserve default bytes when the compact trailer is short.
+                        extension.values = EncodeSchemeValues(secretStocks, secretProperties);
+                        // Preserve default bytes when the compact trailer is short (e.g. legacy 8-weapon .wep).
                         memcpy(&extension, bytes.data(), (std::min)(length, sizeof(extension)));
                         ApplySchemeValues(extension.values);
                     }
@@ -1053,6 +1103,7 @@ namespace
             return 0;
         if (result == count && IsSchemePayload(buffer, size, count))
         {
+            SyncCustomStocksToProperties();
             SchemeExtension extension = {};
             memcpy(extension.magic, "PLUS", 4);
             extension.values = EncodeSchemeValues(secretStocks, secretProperties);
@@ -1068,7 +1119,7 @@ namespace
     void __fastcall PrepareWeaponStocks(void* object, void*, int mode)
     {
         originalPrepareStocks(object, mode);
-        for (size_t weapon = 0; weapon < Weapons.size(); ++weapon)
+        for (size_t weapon = 0; weapon < NativeSecretWeaponCount; ++weapon)
         {
             const BYTE stock = secretStocks[weapon] == 10 ? 0xff : static_cast<BYTE>(secretStocks[weapon]);
             for (int team = 0; team < TeamCount; ++team)
@@ -1163,7 +1214,11 @@ bool Install()
     return InstallInImage(reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr)));
 }
 
-const Settings::Bytes& Properties() { return secretProperties; }
+const Settings::Bytes& Properties()
+{
+    SyncCustomStocksToProperties();
+    return secretProperties;
+}
 
 bool ExtendNetworkPacket(const void* packet, uint32_t length, NetworkPacket& extended)
 {
