@@ -30,7 +30,7 @@ static void LanguageTests()
     const std::array<const wchar_t*, 10> chinese{
         L"\u6551\u4e16\u519b", L"MB\u70b8\u5f39", L"\u7ef5\u7f8a\u7a7a\u88ad", L"\u5730\u6bef\u5f0f\u8f70\u70b8",
         L"\u514b\u9686\u7ef5\u7f8a", L"\u6df7\u51dd\u571f\u5927\u7b28\u9a74", L"\u6838\u5f39", L"\u9b54\u672f\u5b50\u5f39",
-        L"\u5730\u96f7\u7a7a\u88ad", L"\u8815\u866b\u7a7a\u88ad" };
+        L"\u5730\u96f7\u7a7a\u88ad", L"\u866b\u866b\u7a7a\u88ad" };
     for (const char* language : { "zh-Hans", "\xEF\xBB\xBF" "zh-Hans\r\n" })
     {
         SW::SetLanguage(language);
@@ -40,7 +40,7 @@ static void LanguageTests()
     }
     struct Translation { const char* code; const wchar_t* salvationArmy; const wchar_t* magicBullet; const wchar_t* mineStrike; const wchar_t* wormStrike; const wchar_t* noBounces; };
     const Translation translations[] = {
-        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka", L"Minov\u00fd \u00fatok", L"\u010cerv\u00ed \u00fatok", L"Po\u010det odraz\u016f" },
+        { "cs", L"Arm\u00e1da sp\u00e1sy", L"Magick\u00e1 kulka", L"Minov\u00fd n\u00e1let", L"\u010cerv\u00ed n\u00e1let", L"Po\u010det odraz\u016f" },
         { "de", L"Heilsarmee", L"Zauberkugel", L"Minenangriff", L"W\u00fcrmerangriff", L"Anzahl Abpraller" },
         { "es", L"Ej\u00e9rcito de Salvaci\u00f3n", L"Bala M\u00e1gica", L"Lluvia de minas", L"Ataque Worm", L"N\u00famero de rebotes" },
         { "es-419", L"Ej\u00e9rcito Salva", L"Bala m\u00e1gica", L"Lluvia de minas", L"Ataque de gusanos", L"N\u00famero de rebotes" },
@@ -48,7 +48,7 @@ static void LanguageTests()
         { "is", L"Hj\u00e1lpr\u00e6\u00f0isherinn", L"T\u00f6frak\u00fala", L"Jar\u00f0sprengju\u00e1r\u00e1s", L"Orma\u00e1r\u00e1s", L"Fj\u00f6ldi skoppa" },
         { "it", L"Esercito della salvezza", L"Pallottola magica", L"Attacco mine", L"Attacco dei vermi", L"Numero di rimbalzi" },
         { "nl", L"Leger des Twijfels", L"Tover Kogel", L"Mijnenregen", L"Wormenaanval", L"Aantal stuiters" },
-        { "pl", L"Armia Zbawienia", L"Magiczny pocisk", L"Nalot minowy", L"Nalot robak\u00f3w", L"Liczba odbi\u0107" },
+        { "pl", L"Armia Zbawienia", L"Magiczny pocisk", L"Atak Minowy", L"Robaczy Atak", L"Liczba odbi\u0107" },
         { "pt", L"Ex\u00e9rcito de Resgate", L"Bala M\u00e1gica", L"Ataque de Minas", L"Ataque Minhoca", L"N\u00famero de ressaltos" },
         { "pt-br", L"Ex\u00e9rcito da Salva\u00e7\u00e3o", L"Bala M\u00e1gica", L"Ataque de Minas", L"Ataque de Minhocas", L"N\u00famero de quiques" },
         { "ru", L"\u0410\u0440\u043c\u0438\u044f \u0441\u043f\u0430\u0441\u0435\u043d\u0438\u044f",
@@ -583,9 +583,9 @@ static void PropertyTests()
         S::Weapons[3].count==9 && S::Weapons[3].properties[7]==S::BombDamage && S::Weapons[3].properties[8]==S::Bounces &&
         S::FileOffset+S::FieldOffset(S::Weapons[2],8)==0x3D && S::FileOffset+S::FieldOffset(S::Weapons[3],8)==0x46 &&
         0x14E4+SW::SchemeGroupOffset(2)+1+8==0x1504 && 0x14E4+SW::SchemeGroupOffset(3)+1+8==0x150E &&
-        S::Minimum(S::Bounces)==0 && S::Maximum(S::Bounces)==255 &&
+        S::Minimum(S::Bounces)==0 && S::Maximum(S::Bounces)==15 &&
         S::Default(39,S::Bounces)==2 && S::Default(40,S::Bounces)==5,
-        "Sheep Strike and Carpet Bomb No. bounces follow Bomb damage at documented offsets with 0-255 range and defaults 2/5");
+        "Sheep Strike and Carpet Bomb No. bounces follow Bomb damage at documented offsets with 0-15 range and defaults 2/5");
     for (size_t i=0; i<S::WeaponCount; ++i)
     {
         Check(S::Weapons[i].offset == offsets[i], "independent weapon-group byte offsets");

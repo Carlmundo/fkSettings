@@ -83,7 +83,7 @@ namespace SecretWeaponSettings
     }
     inline int Maximum(Property property)
     {
-        return property == OverrideFuse ? 30 : Width(property) == 2 ? 10000 :
+        return property == Bounces ? 15 : property == OverrideFuse ? 30 : Width(property) == 2 ? 10000 :
             property == Remembered ? 1 : property == Retreat ? 60 :
             property == Stock || property == Delay || property == CrateAmmo ? 99 :
             property == ExplosionBias || property == CrateWeight ? 100 : 255;

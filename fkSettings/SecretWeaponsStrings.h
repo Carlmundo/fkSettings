@@ -47,8 +47,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonový osel";
             strings.strNuclearBomb = L"Jaderná bomba";
             strings.strMagicBullet = L"Magická kulka";
-            strings.strMineStrike = L"Minový útok";
-            strings.strWormStrike = L"Červí útok";
+            strings.strMineStrike = L"Minový nálet";
+            strings.strWormStrike = L"Červí nálet";
             strings.strNoBounces = L"Počet odrazů";
             break;
 
@@ -174,8 +174,8 @@ namespace SecretWeapons
             strings.strConcreteDonkey = L"Betonowy osioł";
             strings.strNuclearBomb = L"Bomba nuklearna";
             strings.strMagicBullet = L"Magiczny pocisk";
-            strings.strMineStrike = L"Nalot minowy";
-            strings.strWormStrike = L"Nalot robaków";
+            strings.strMineStrike = L"Atak Minowy";
+            strings.strWormStrike = L"Robaczy Atak";
             strings.strNoBounces = L"Liczba odbić";
             break;
 
@@ -244,7 +244,7 @@ namespace SecretWeapons
             strings.strNuclearBomb = L"核弹";
             strings.strMagicBullet = L"魔术子弹";
             strings.strMineStrike = L"地雷空袭";
-            strings.strWormStrike = L"蠕虫空袭";
+            strings.strWormStrike = L"虫虫空袭";
             strings.strNoBounces = L"弹跳次数";
             break;
 
