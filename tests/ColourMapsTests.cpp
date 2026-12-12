@@ -83,6 +83,114 @@ static bool Rejected(std::vector<BYTE> bytes)
     try { CM::Parse(std::move(bytes)); return false; }
     catch (const std::exception&) { return true; }
 }
+static void LargerMapTests()
+{
+    Check(LargeMapDimensions::Supported(15360, 5568) &&
+        !LargeMapDimensions::Supported(15368, 5568) && !LargeMapDimensions::Supported(15360, 5576),
+        "eight-times width and height limits are inclusive");
+    constexpr unsigned width = 3840, height = 1392;
+    // A complete uncompressed LND, including a spawn in the last pixel.
+    std::vector<BYTE> bytes(28 + 18 * 8);
+    Put(bytes, 0, 0x1a444e4c);
+    Put(bytes, 8, width); Put(bytes, 12, height); Put(bytes, 20, 18);
+    Put(bytes, 24, width - 1); Put(bytes, 28, height - 1);
+    std::vector<BYTE> packed = bytes;
+    size_t lastWidth = 0;
+    for (unsigned layer = 0; layer < 4; ++layer)
+    {
+        const unsigned w = layer == 3 ? width / 8 : width, h = layer == 3 ? height / 8 : height;
+        const size_t start = bytes.size();
+        bytes.insert(bytes.end(), {'I', 'M', 'G', 0x1a, 0, 0, 0, 0, 0});
+        if (layer == 0) bytes.insert(bytes.end(), {8, 0x80, 1, 0, 255, 0, 0});
+        else bytes.insert(bytes.end(), {1, 0});
+        lastWidth = bytes.size();
+        bytes.push_back(static_cast<BYTE>(w)); bytes.push_back(static_cast<BYTE>(w >> 8));
+        bytes.push_back(static_cast<BYTE>(h)); bytes.push_back(static_cast<BYTE>(h >> 8));
+        const size_t payload = w * h / (layer == 0 ? 1 : 8);
+        const size_t packedStart = packed.size();
+        packed.insert(packed.end(), bytes.begin() + start, bytes.end());
+        packed[packedStart + 10] |= 0x40;
+        packed.push_back(1);
+        size_t remaining = payload - 1;
+        while (remaining >= 18)
+        {
+            const size_t count = std::min<size_t>(273, remaining);
+            packed.insert(packed.end(), {0x80, 1, static_cast<BYTE>(count - 18)});
+            remaining -= count;
+        }
+        packed.insert(packed.end(), remaining, 1);
+        packed.insert(packed.end(), {0x80, 0});
+        Put(packed, packedStart + 4, static_cast<uint32_t>(packed.size()));
+        bytes.resize(bytes.size() + payload, 1);
+        Put(bytes, start + 4, static_cast<uint32_t>(bytes.size()));
+    }
+    bytes.insert(bytes.end(), {0, 0});
+    Put(bytes, 4, static_cast<uint32_t>(bytes.size()));
+    packed.insert(packed.end(), {0, 0});
+    Put(packed, 4, static_cast<uint32_t>(packed.size()));
+    const auto map = CM::Parse(bytes);
+    Check(map.width == width && map.height == height && map.pixels.size() == width * height &&
+        map.pixels.back() == 1 && map.bytes == bytes, "maximum-size foreground and all masks round-trip");
+    auto decoded = CM::Parse(packed);
+    Check(decoded.bytes == map.bytes && decoded.waterOffset == map.waterOffset &&
+        CM::ChangeWater(decoded, L"Blue") && CM::Parse(decoded.bytes).pixels == map.pixels,
+        "compressed large terrain becomes native raw rows with editable water");
+    CM::Map wide;
+    wide.width = width;
+    RECT fitted = CM::MapRectangle({0, 0, 384, 200}, wide);
+    Check(fitted.right == 384 && fitted.bottom - fitted.top == 70, "wide terrain preview retains its aspect ratio");
+    CM::Map oddMask;
+    oddMask.width = 3000;
+    oddMask.height = 1000;
+    // 375 mask pixels require 47 bytes on each of the 125 rows.
+    std::vector<BYTE> mask{'I','M','G',0x1a,0,0,0,0,0,1,0,0x77,1,125,0};
+    mask.resize(mask.size() + 47 * 125);
+    Put(mask, 4, static_cast<uint32_t>(mask.size()));
+    CM::Reader maskReader{mask};
+    CM::ReadImage(maskReader, oddMask, 3);
+    Check(maskReader.position == mask.size(), "partial mask bytes are padded independently on every row");
+    Put(bytes, 24, width); Check(Rejected(bytes), "spawn past the larger map edge rejected");
+    Put(bytes, 24, width - 1); ++bytes[lastWidth];
+    Check(Rejected(bytes), "mismatched eighth-scale mask rejected");
+    --bytes[lastWidth];
+    for (unsigned w : {0u, width - 1, LargeMapDimensions::MaximumWidth + 8u, UINT32_MAX})
+    {
+        Put(bytes, 8, w); Check(Rejected(bytes), "unaligned or out-of-range width rejected");
+    }
+    Put(bytes, 8, width); Put(bytes, 12, LargeMapDimensions::MaximumHeight + 8u);
+    Check(Rejected(bytes), "out-of-range height rejected");
+    CM::Map source;
+    source.bytes.swap(packed);
+    const std::wstring relative = L"large-fixture.dat";
+    const auto file = CM::ImportedPath(relative);
+    Check(!std::filesystem::exists(file) && CM::Publish(source, file), "stage compressed import fixture");
+    if (std::filesystem::exists(CM::GameDirectory() + L"\\wkExtendedOptions.dll"))
+    {
+        auto imported = CM::LoadImported(relative);
+        Check(imported.sourceSize == source.bytes.size() && imported.sourceCrc == CM::Checksum(source.bytes) &&
+            imported.bytes == map.bytes, "installed source and native terrain have independent identities");
+        const auto packet = CM::ReferencePacket(&imported, CM::OutgoingMap(&imported));
+        const auto directory = std::filesystem::path(CM::GameDirectory()) / L"Data";
+        Check(std::filesystem::create_directory(directory), "isolated large-map publication directory");
+        CM::MapReference reference;
+        std::unique_ptr<CM::Map> resolved;
+        Check(packet.size() < 1200 && CM::ResolveReference(packet.data(), static_cast<uint32_t>(packet.size()),
+            reference, resolved) == CM::MapResult::Ready && resolved && resolved->bytes == map.bytes &&
+            CM::Load((directory / L"land.dat").c_str()).bytes == map.bytes, "joiner publishes complete larger map");
+        CM::ResetNetwork();
+        std::filesystem::remove(directory / L"land.dat");
+        std::filesystem::remove(directory);
+    }
+    else
+    {
+        bool rejected = false;
+        try { CM::LoadImported(relative); }
+        catch (const std::runtime_error& error) { rejected = strstr(error.what(), "wkExtendedOptions") != nullptr; }
+        Check(rejected, "frontend requires engine support before accepting a larger map");
+    }
+    std::filesystem::remove(file);
+    puts("PASS: 3840 x 1392 terrain, mask sizes, extended spawn bounds and wide preview");
+}
 static void ParserTests(const CM::Map& map)
 {
     Check(map.pixels.size() == 1920 * 696, "full indexed preview");
@@ -1743,7 +1851,7 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
                     Check(attached.nativeWindow == preview && attached.window != preview && GetParent(attached.window) == preview,
                         "joining colour preview is an owned overlay instead of a native-control subclass");
                     RECT bounds{}; GetClientRect(attached.window, &bounds);
-                    const RECT picture = CM::MapRectangle(bounds);
+                    const RECT picture = CM::MapRectangle(bounds, *CM::PreviewMap());
                     Check(abs((picture.bottom - picture.top) * 1920 - (picture.right - picture.left) * 696) <= 1920,
                         "joining overlay preserves imported aspect ratio inside native bounds");
                     Check(GetWindowLongPtrW(preview, GWLP_WNDPROC) == nativeProcedure && GetWindowLongW(preview, GWL_STYLE) == style &&
@@ -2009,7 +2117,7 @@ static void NetworkRoundPreviewTests(BYTE* frontend, const char* path, const CM:
                 Check(bitmap != nullptr, "create network results paint surface");
                 HGDIOBJ previous = SelectObject(dc, bitmap);
                 RECT bounds{}; GetClientRect(overlay, &bounds);
-                const RECT picture = CM::MapRectangle(bounds);
+                const RECT picture = CM::MapRectangle(bounds, *CM::PreviewMap());
                 Check(abs((picture.bottom - picture.top) * 1920 - (picture.right - picture.left) * 696) <= 1920,
                     "network Chat area preview preserves map aspect ratio");
                 for (unsigned tab = 0; tab < 3; ++tab)
@@ -2342,15 +2450,16 @@ int main(int argc, char** argv)
             Check(CM::ReferencePacket(&map, id).size() < 1200, "every map selection has a small fixed metadata footprint");
             if (entry.path().filename() == L"Birthday.dat") Check(CM::Checksum(map.bytes) == 0x3a3314b7,
                 "Birthday retains its independently verified complete-file checksum");
-            if (!sample) sample.reset(new CM::Map(map));
+            if (!sample && !map.extended()) sample.reset(new CM::Map(map));
             ++count;
         }
-        Check(sample != nullptr, "found sample terrain");
+        Check(sample != nullptr, "found standard terrain for the legacy preview and launch fixtures");
         printf("PASS: all %u supplied terrain files load with their palettes and object locations\n", count);
         if (quickPlayOnly) { HookTests(argv[1], *sample, true); return 0; }
         const auto importRoot = std::filesystem::path(CM::ImportRoot());
         Check(!std::filesystem::exists(importRoot), "isolated import fixture");
         std::filesystem::create_directories(importRoot / L"Online Worms");
+        LargerMapTests();
         Check(CM::Publish(*sample, CM::ImportedPath(sample->relativePath)), "stage installed colour map");
         ParserTests(*sample); ReferenceTests(*sample); PublishTests(*sample); EditorTests(argv[1], *sample); NativePopupLifecycleTests(); MapAlertTests(*sample); NetworkTests(*sample); PreviewResetNetworkTests(*sample); PacedNetworkTests(*sample); HandshakeBackpressureTests(*sample); SharedNetworkTests(*sample); JoiningPreviewTests(argv[1], *sample); HookTests(argv[1], *sample);
         std::filesystem::remove(CM::ImportedPath(sample->relativePath));
