@@ -27,9 +27,9 @@ namespace
     {
         wchar_t value[32] = {};
         GetPrivateProfileStringW(L"Enhance", L"ChatFont", L"", value, 32, path);
-        if (!_wcsicmp(value, L"small")) return 12;
-        if (!_wcsicmp(value, L"medium")) return 14;
-        if (!_wcsicmp(value, L"large")) return 16;
+        if (!_wcsicmp(value, L"small")) return 11;
+        if (!_wcsicmp(value, L"medium")) return 12;
+        if (!_wcsicmp(value, L"large")) return 14;
         return 0;
     }
 

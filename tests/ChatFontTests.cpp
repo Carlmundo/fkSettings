@@ -3,7 +3,8 @@ typedef struct IUnknown IUnknown;
 #include <windows.h>
 
 struct DpiCase { int dpi, smallHeight, mediumHeight, largeHeight; };
-static DpiCase dpiCase = { 96, 12, 14, 16 };
+static constexpr DpiCase baseSizes = { 96, 11, 12, 14 };
+static DpiCase dpiCase = baseSizes;
 
 static int TestGetDeviceCaps(HDC dc, int index)
 {
@@ -30,9 +31,9 @@ static void ConfigurationTests()
     Check(GetTempPathW(MAX_PATH, directory) && GetTempFileNameW(directory, L"cff", 0, path), "create temporary INI");
     Check(ChatFont::ReadPixelHeight(path) == 0, "missing key keeps native font");
     struct Setting { const wchar_t* value; int height; };
-    for (const auto setting : { Setting{ L"small", 12 }, { L"medium", 14 }, { L"large", 16 },
-        { L"SMALL", 12 }, { L" medium ", 14 }, { L"", 0 }, { L"default", 0 },
-        { L"huge", 0 }, { L"16", 0 }, { L"small-extra", 0 } })
+    for (const auto setting : { Setting{ L"small", baseSizes.smallHeight }, { L"medium", baseSizes.mediumHeight },
+        { L"large", baseSizes.largeHeight }, { L"SMALL", baseSizes.smallHeight }, { L" medium ", baseSizes.mediumHeight },
+        { L"", 0 }, { L"default", 0 }, { L"huge", 0 }, { L"14", 0 }, { L"small-extra", 0 } })
     {
         Check(WritePrivateProfileStringW(L"Enhance", L"ChatFont", setting.value, path) != FALSE, "write INI setting");
         Check(ChatFont::ReadPixelHeight(path) == setting.height, "parse only supported ChatFont values");
@@ -44,7 +45,8 @@ static INT_PTR CALLBACK DialogProc(HWND, UINT, WPARAM, LPARAM) { return FALSE; }
 
 static void CheckFont(HWND control, int height)
 {
-    const int expected = height == 12 ? dpiCase.smallHeight : height == 14 ? dpiCase.mediumHeight : dpiCase.largeHeight;
+    const int expected = height == baseSizes.smallHeight ? dpiCase.smallHeight :
+        height == baseSizes.mediumHeight ? dpiCase.mediumHeight : dpiCase.largeHeight;
     const HFONT font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
     LOGFONTW description = {}, systemUi = {};
     Check(ChatFont::ReadSystemUiFont(systemUi), "query OS UI font via SPI_GETNONCLIENTMETRICS");
@@ -82,7 +84,7 @@ static void DialogTests(const char* path)
     Check(parent != nullptr, "create fixture parent");
     const auto saved = ChatFont::originalHistoryInit;
     ChatFont::originalHistoryInit = reinterpret_cast<ChatFont::NativeHistoryInit>(NativeHistoryFixture);
-    for (int height : { 0, 12, 14, 16 })
+    for (int height : { 0, baseSizes.smallHeight, baseSizes.mediumHeight, baseSizes.largeHeight })
         for (int id : { 198, 203, 205, 245, 246 })
             for (int round = 0; round < 2; ++round)
             {
@@ -145,7 +147,7 @@ static void DialogTests(const char* path)
                 if (height) Check(!GetObjectW(customInput, sizeof(description), &description), "input destruction releases custom font");
             }
     // A reused edit ID on an unrelated dialog must not enable chat formatting.
-    ChatFont::pixelHeight = 16;
+    ChatFont::pixelHeight = baseSizes.largeHeight;
     HWND other = CreateWindowW(L"EDIT", L"Other", WS_CHILD, 0, 0, 100, 20, parent,
         reinterpret_cast<HMENU>(1194), nullptr, nullptr);
     ChatFont::ApplyDialog(parent, 131);
@@ -179,9 +181,9 @@ static void HookTests(const char* path)
         nullptr, nullptr, nullptr, nullptr);
     Check(history != nullptr, "create hook fixture history");
     std::array<BYTE, 0x5c> object{}; memcpy(object.data() + 0x1c, &history, sizeof(history));
-    ChatFont::pixelHeight = 16;
+    ChatFont::pixelHeight = baseSizes.largeHeight;
     reinterpret_cast<ChatFont::NativeHistoryInit>(image + ChatFont::HistoryInitRva)(object.data(), 1);
-    CheckFont(history, 16);
+    CheckFont(history, baseSizes.largeHeight);
     DestroyWindow(history);
     Check(MH_Uninitialize() == MH_OK, "remove history hook");
     Check(!memcmp(original.data(), image + ChatFont::HistoryInitRva, original.size()), "cleanup restores native initializer");
@@ -194,8 +196,8 @@ int main(int argc, char** argv)
     {
         Check(argc == 2, "Usage: ChatFontTests.exe frontend.exe");
         ConfigurationTests();
-        for (const auto scenario : { DpiCase{ 96, 12, 14, 16 }, { 108, 14, 16, 18 },
-            { 120, 15, 18, 20 }, { 144, 18, 21, 24 }, { 168, 21, 25, 28 }, { 192, 24, 28, 32 } })
+        for (const auto scenario : { baseSizes, { 108, 12, 14, 16 },
+            { 120, 14, 15, 18 }, { 144, 17, 18, 21 }, { 168, 19, 21, 25 }, { 192, 22, 24, 28 } })
         {
             dpiCase = scenario;
             DialogTests(argv[1]);
