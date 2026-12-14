@@ -186,6 +186,7 @@ static void EditorTests()
 
 static int writes = 0, nativeResult = 1;
 static int __fastcall NativeWriter(void*, void*, const char*) { ++writes; return nativeResult; }
+static int __fastcall ThrowingWriter(void*, void*, const char*) { throw std::runtime_error("writer failed"); }
 static bool observedLocal = false, observedFirstRound = false;
 static void __fastcall NativeLocal(void*, void*)
 {
@@ -505,6 +506,20 @@ static void LaunchTests()
         "native failure removes sidecar");
     Check(AC::launchedTeams.empty(), "native write failure cannot retain stale scoring context");
     nativeResult = 1;
+    auto& complete = OnlineAlliances::Callbacks().launchComplete;
+    const auto previousComplete = complete;
+    static int launchFailures = 0;
+    launchFailures = 0;
+    complete = [](bool success) { if (!success) ++launchFailures; };
+    AC::originalWrite = reinterpret_cast<AC::NativeWrite>(ThrowingWriter);
+    bool threw = false;
+    try { AC::WriteGame(game.data(), nullptr, gamePath.c_str()); }
+    catch (const std::runtime_error&) { threw = true; }
+    AC::originalWrite = reinterpret_cast<AC::NativeWrite>(NativeWriter);
+    complete = previousComplete;
+    Check(threw && launchFailures == 1 && AC::WriterCaller() == nullptr && AC::launchedTeams.empty() &&
+        GetFileAttributesA(sidecar.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "writer exception removes teams.dat, restores caller and reports exactly one failed launch");
     HANDLE blocked = CreateFileA(sidecar.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     Check(blocked != INVALID_HANDLE_VALUE, "lock sidecar fixture");
     const int before = writes;

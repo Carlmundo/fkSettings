@@ -21,7 +21,7 @@ typedef struct IUnknown IUnknown;
 #include <vector>
 #include "ColourMaps.h"
 #include "ColourMapsStrings.h"
-#include "include/MinHook.h"
+#include "Hooks.h"
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
 
@@ -2381,15 +2381,10 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        image = frontend;
         enabled = false;
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x1b5130) return false;
-        struct Hook { size_t rva; const char* signature; size_t length; void* detour; void** original; };
-        const Hook hooks[] = {
+        if (!Hooks::FrontendHeaders(frontend, 0x1b5130)) return false;
+        image = frontend;
+        const Hooks::Site hooks[] = {
             { 0x105f7, "\x55\x8b\xec\x83\xec\x08\x89\x4d\xf8", 9, reinterpret_cast<void*>(DirectReceive), reinterpret_cast<void**>(&originalDirectReceive) },
             { 0x1378d, "\x55\x8b\xec\x83\xec\x08\x89\x4d\xf8", 9, reinterpret_cast<void*>(SequenceFilter), reinterpret_cast<void**>(&originalSequenceFilter) },
             { 0x42a44, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(CreatePage), reinterpret_cast<void**>(&originalCreatePage) },
@@ -2414,7 +2409,6 @@ namespace
             { 0x144ed, "\x55\x8b\xec\x83\xec\x08\x89\x4d\xf8", 9, reinterpret_cast<void*>(RunApplication), reinterpret_cast<void**>(&originalRunApplication) },
             { 0xa0b70, "\x83\xec\x0c\x53\x55\x8b\x6c\x24\x1c", 9, reinterpret_cast<void*>(Spawn), reinterpret_cast<void**>(&originalSpawn) },
         };
-        for (const auto& hook : hooks) if (memcmp(image + hook.rva, hook.signature, hook.length)) return false;
         // Validate preview regeneration, local preparation and the native completion byte.
         if (memcmp(image + 0x18cc4, "\xe8\x4b\xa6\xfe\xff", 5) ||
             memcmp(image + 0xa3cd, "\xe8\x25\x75\xff\xff", 5) ||
@@ -2446,19 +2440,8 @@ namespace
             memcmp(image + 0x97d61, "\xe8\x0a\x8e\x00\x00", 5) ||
             // Confirm the CStringList layout used to resolve water item data.
             memcmp(image + 0xbc9af, "\x8b\x54\x24\x04\x3b\x51\x0c", 7)) return false;
-        size_t created = 0;
-        for (const auto& hook : hooks)
-        {
-            if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK) break;
-            ++created;
-        }
-        bool success = created == sizeof(hooks) / sizeof(hooks[0]);
         // Activate the complete group with one thread freeze/resume.
-        if (success)
-            for (const auto& hook : hooks) if (MH_QueueEnableHook(image + hook.rva) != MH_OK) { success = false; break; }
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success)
-            for (size_t i = 0; i < created; ++i) { MH_DisableHook(image + hooks[i].rva); MH_RemoveHook(image + hooks[i].rva); }
+        const bool success = Hooks::Install(image, hooks);
         enabled = success;
         directSend = success ? reinterpret_cast<NativeDirectSend>(image + 0x1058b) : nullptr;
         return success;

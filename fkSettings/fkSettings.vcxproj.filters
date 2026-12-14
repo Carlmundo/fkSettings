@@ -15,9 +15,6 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="CDButton.h">
-      <Filter>Headers</Filter>
-    </ClInclude>
     <ClInclude Include="WaterFix.h">
       <Filter>Headers</Filter>
     </ClInclude>
@@ -29,11 +26,17 @@
       <Filter>Headers</Filter>
     </ClInclude>
     <ClInclude Include="SecretWeaponSettings.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="DirectPlayCompat.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendNetwork.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="FrontendFocus.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ServerKeepAlive.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="Credits.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ChatFont.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="FrontendDialogs.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="Language.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="SpeechPreview.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="Statistics.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="VideoOptions.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="DpiScale.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMaps.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMapsStrings.h"><Filter>Headers</Filter></ClInclude>
@@ -58,14 +61,17 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="CDButton.cpp">
-      <Filter>Code</Filter>
-    </ClCompile>
+    <ClCompile Include="DirectPlayCompat.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="FrontendNetwork.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="FrontendFocus.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ServerKeepAlive.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="Credits.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ChatFont.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="FrontendDialogs.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="Language.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="SpeechPreview.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="Statistics.cpp"><Filter>Code</Filter></ClCompile>
+    <ClCompile Include="VideoOptions.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="ColourMaps.cpp"><Filter>Code</Filter></ClCompile>
     <ClCompile Include="dllmain.cpp">
       <Filter>Code</Filter>

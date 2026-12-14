@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <cstddef>
 #include <string>
+#include "Language.h"
 
 namespace ColourMaps
 {
@@ -23,19 +24,7 @@ namespace ColourMaps
     inline MapStrings MakeMapStrings(const std::string& language)
     {
         MapStrings strings{};
-        const char* const languages[] = {
-            "cs", "de", "en", "es", "es-419", "fr", "is", "it", "nl", "pl", "pt", "pt-br", "ru", "sv", "zh-Hans"
-        };
-        std::string code = language;
-        if (code.compare(0, 3, "\xEF\xBB\xBF") == 0) code.erase(0, 3);
-        const auto first = code.find_first_not_of(" \t\r\n");
-        code = first == std::string::npos ? std::string{} :
-            code.substr(first, code.find_last_not_of(" \t\r\n") - first + 1);
-        size_t languageIndex = 2; // English fallback.
-        for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i)
-            if (code == languages[i]) { languageIndex = i; break; }
-
-        switch (languageIndex)
+        switch (Language::Index(language))
         {
         case 0: // cs
             strings.strImportFolder = L"Vyberte soubor .dat ve složce Levels\\Import v adresáři hry.";

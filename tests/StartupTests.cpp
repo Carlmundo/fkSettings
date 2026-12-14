@@ -28,6 +28,31 @@ static double Milliseconds(LARGE_INTEGER start, LARGE_INTEGER end, LARGE_INTEGER
     return 1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart;
 }
 
+static void HookRollbackTests(BYTE* image)
+{
+    const auto headers = Hooks::FrontendHeaders(image, 0);
+    Check(headers && !Hooks::FrontendHeaders(nullptr, 0) &&
+        !Hooks::FrontendHeaders(image, headers->OptionalHeader.SizeOfImage + 1), "check frontend image bounds");
+    Check(MH_Initialize() == MH_OK, "initialize rollback fixture");
+    BYTE* target = image + Credits::InitializeRva;
+    std::array<BYTE, 16> original{};
+    memcpy(original.data(), target, original.size());
+    void* detour = reinterpret_cast<void*>(Credits::Initialize);
+    {
+        Hooks::Batch<2> batch;
+        Check(batch.Add(target, detour, nullptr) && !batch.Add(target, detour, nullptr),
+            "a duplicate site fails a partial batch");
+    }
+    {
+        Hooks::Batch<1> batch;
+        Check(batch.Add(target, detour, nullptr), "failed creation removed only its own hooks");
+        Check(!batch.Commit([] { return false; }) && *target == 0xe9, "simulate failure after activation");
+    }
+    Check(!memcmp(target, original.data(), original.size()) && MH_RemoveHook(target) == MH_ERROR_NOT_CREATED,
+        "failed activation restores original bytes and releases the hook");
+    Check(MH_Uninitialize() == MH_OK, "release rollback fixture");
+}
+
 int main(int argc, char** argv)
 {
     try
@@ -49,6 +74,7 @@ int main(int argc, char** argv)
             Check(mapping != nullptr, "map frontend without running it");
             BYTE* image = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
             Check(image != nullptr, "view frontend");
+            if (run == 0) HookRollbackTests(image);
             const HMODULE module = reinterpret_cast<HMODULE>(image);
             std::array<BYTE, 16> originalFocusMinimize{}, originalFocusRestore{}, originalJoinInit{};
             memcpy(originalFocusMinimize.data(), image + 0x25b80, originalFocusMinimize.size());

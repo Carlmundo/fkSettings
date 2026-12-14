@@ -3,6 +3,7 @@ typedef struct IUnknown IUnknown;
 #include <Windows.h>
 #include <array>
 #include <cstring>
+#include "Hooks.h"
 #include "GameSetup.h"
 
 namespace GameSetup
@@ -26,12 +27,7 @@ namespace
 
     bool InstallInImage(BYTE* image)
     {
-        if (!image) return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x79262) return false;
+        if (!Hooks::FrontendHeaders(image, 0x79262)) return false;
         // Validate every site before changing any code. Accept our own patch so
         // repeated initialization is harmless, but reject other modifications.
         for (const auto& site : LimitSites)

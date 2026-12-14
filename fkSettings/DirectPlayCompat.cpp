@@ -4,7 +4,7 @@ typedef struct IUnknown IUnknown;
 #include <cstddef>
 #include <cwchar>
 #include <cstring>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "DirectPlayCompat.h"
 
 namespace DirectPlayCompat
@@ -66,11 +66,9 @@ namespace
             memcmp(module + 0x28f4b, "\xbe\xfa\x00\x77\x88\xeb\xe9", 7)) return false;
         xpSendContinue = module + 0x28f10;
         xpSendUnavailable = module + 0x28f4b;
-        void* target = module + XpSendGuardRva;
-        if (MH_CreateHook(target, reinterpret_cast<void*>(GuardXpProviderSend), nullptr) != MH_OK) return false;
-        if (MH_EnableHook(target) == MH_OK) return true;
-        MH_RemoveHook(target);
-        return false;
+        Hooks::Batch<1> batch;
+        return batch.Add(module + XpSendGuardRva, reinterpret_cast<void*>(GuardXpProviderSend), nullptr) &&
+            batch.Commit();
     }
 #endif
 
@@ -122,19 +120,16 @@ bool Install()
 {
 #ifdef _M_IX86
     static_assert(offsetof(ProviderCallbacks, deletePlayer) == 0x28 && sizeof(ProviderCallbacks) == 0x2c, "DirectPlay provider ABI");
-    void* target = nullptr;
-    if (MH_CreateHookApiEx(L"kernel32", "GetProcAddress", reinterpret_cast<void*>(GetProviderExport),
-        reinterpret_cast<void**>(&originalResolveExport), &target) != MH_OK) return false;
-    if (MH_EnableHook(target) == MH_OK)
-    {
-        // Keep the existing IPX callback fix even if a modified XP DLL cannot
-        // accept the separate shutdown guard.
-        if (!InstallXpSendGuard(reinterpret_cast<BYTE*>(GetModuleHandleW(L"dplayx.dll"))))
-            OutputDebugStringA("fkSettings: XP DirectPlay send shutdown guard is unavailable.\n");
-        return true;
-    }
-    MH_RemoveHook(target);
-#endif
+    Hooks::Batch<1> batch;
+    if (!batch.AddApi(L"kernel32", "GetProcAddress", reinterpret_cast<void*>(GetProviderExport),
+            reinterpret_cast<void**>(&originalResolveExport)) || !batch.Commit()) return false;
+    // Keep the existing IPX callback fix even if a modified XP DLL cannot
+    // accept the separate shutdown guard.
+    if (!InstallXpSendGuard(reinterpret_cast<BYTE*>(GetModuleHandleW(L"dplayx.dll"))))
+        OutputDebugStringA("fkSettings: XP DirectPlay send shutdown guard is unavailable.\n");
+    return true;
+#else
     return false;
+#endif
 }
 }

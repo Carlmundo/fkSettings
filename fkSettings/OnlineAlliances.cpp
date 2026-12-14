@@ -9,6 +9,7 @@ typedef struct IUnknown IUnknown;
 #include <new>
 #include <string>
 #include <vector>
+#include "Hooks.h"
 #include "OnlineAlliances.h"
 #include "Alliances.h"
 
@@ -400,9 +401,8 @@ namespace
         else { session.pending = state; session.pendingSender = sender; }
         return true;
     }
-    void AfterReceive(void* object, uint32_t sender, const void* packet, uint32_t length, bool round)
+    void AfterLobbyUpdate(void* object, uint32_t sender)
     {
-        if (round || !NativeSize(PacketType(packet, length))) return;
         Lobby(object, false, false, false);
         if (session.pendingSender == sender)
         { Adopt(session.pending, sender); session.pendingSender = 0; session.pending = {}; }
@@ -452,12 +452,7 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        if (!frontend) return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < GameRva + 0x10d8) return false;
+        if (!Hooks::FrontendHeaders(frontend, GameRva + 0x10d8)) return false;
         // Shared hooks own these call paths; validate their unmodified callers.
         const struct { size_t rva; const char* signature; size_t size; } sites[] = {
             { 0x35932, "\xe8\xc7\xbd\xfc\xff", 5 },
@@ -470,7 +465,7 @@ namespace
         for (const auto& site : sites) if (memcmp(frontend + site.rva, site.signature, site.size)) return false;
         image = frontend; session = Session{};
         auto& hooks = Callbacks();
-        hooks.extend = Extend; hooks.receive = Receive; hooks.afterReceive = AfterReceive; hooks.hostReceive = HostReceive;
+        hooks.extend = Extend; hooks.receive = Receive; hooks.afterLobbyUpdate = AfterLobbyUpdate; hooks.hostReceive = HostReceive;
         hooks.lobby = Lobby; hooks.treeChanged = TreeChanged; hooks.launch = Launch; hooks.launchComplete = LaunchComplete;
         hooks.shuffle = Shuffle; hooks.canRunEngine = CanRunEngine;
         return true;

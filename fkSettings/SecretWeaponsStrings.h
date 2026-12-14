@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <cstddef>
 #include <string>
+#include "Language.h"
 
 namespace SecretWeapons
 {
@@ -24,19 +25,7 @@ namespace SecretWeapons
     inline WeaponStrings MakeWeaponStrings(const std::string& language)
     {
         WeaponStrings strings{};
-        const char* const languages[] = {
-            "cs", "de", "en", "es", "es-419", "fr", "is", "it", "nl", "pl", "pt", "pt-br", "ru", "sv", "zh-Hans"
-        };
-        std::string code = language;
-        if (code.compare(0, 3, "\xEF\xBB\xBF") == 0) code.erase(0, 3);
-        const auto first = code.find_first_not_of(" \t\r\n");
-        code = first == std::string::npos ? std::string{} :
-            code.substr(first, code.find_last_not_of(" \t\r\n") - first + 1);
-        size_t languageIndex = 2; // English fallback.
-        for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i)
-            if (code == languages[i]) { languageIndex = i; break; }
-
-        switch (languageIndex)
+        switch (Language::Index(language))
         {
         case 0: // cs
             strings.strSalvationArmy = L"Armáda spásy";

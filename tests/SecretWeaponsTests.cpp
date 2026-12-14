@@ -331,12 +331,15 @@ static void NetworkTests()
         VirtualFree(guarded, 0, MEM_RELEASE);
     }
     *reinterpret_cast<uint32_t*>(SW::image + 0x188b14) = 0;
-    const std::array<BYTE, 8> other{ 0x19, 0, 0, 0, 1, 2, 3, 4 };
+    const std::array<BYTE, ExtendedOptions::NativePacketSize> other{ 0x19, 0, 0, 0, 1, 2, 3, 4 };
     SW::secretStocks.fill(8);
     FN::SendPacketToAll(lobby.data(), nullptr, host, other.data(), other.size());
     Check(sentPacket == std::vector<BYTE>(other.begin(), other.end()), "unrelated outgoing packets unchanged");
+    const int before = receiveCalls;
+    FN::ReceiveLobbyPacket(lobby.data(), nullptr, host, other.data(), 8);
+    Check(receiveCalls == before && SW::secretStocks.front() == 8, "truncated options cannot reach the native decoder");
     FN::ReceiveLobbyPacket(lobby.data(), nullptr, host, other.data(), other.size());
-    Check(receivedLength == other.size() && receivedPointer == other.data() && SW::secretStocks.front() == 8,
+    Check(receiveCalls == before + 1 && receivedLength == other.size() && receivedPointer == other.data() && SW::secretStocks.front() == 8,
         "unrelated incoming packets and stock state unchanged");
     puts("PASS: targeted/broadcast scheme transfer, both transport lengths, host authority, Default, malformed packets and all six client team stocks");
 }
@@ -787,16 +790,16 @@ static void EditorTests()
     SW::originalDefault = reinterpret_cast<SW::Select>(NativeDefault);
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_BAR_CLASSES };
     Check(InitCommonControlsEx(&controls) != FALSE, "initialize trackbar controls");
-    struct Template { DLGTEMPLATE dialog; WORD menu; WORD windowClass; WORD title; } definition{};
-    definition.dialog.style = WS_POPUP | WS_CAPTION;
-    definition.dialog.cx = 407;
-    definition.dialog.cy = 206;
-    HWND root = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &definition.dialog, nullptr, DialogProc, 0);
+    struct Template { DLGTEMPLATE dialog; WORD menu; WORD windowClass; WORD title; } layout{};
+    layout.dialog.style = WS_POPUP | WS_CAPTION;
+    layout.dialog.cx = 407;
+    layout.dialog.cy = 206;
+    HWND root = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, nullptr, DialogProc, 0);
     Check(root != nullptr, "create outer dialog for focus regression");
     HWND container = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
         0, 0, 600, 360, root, nullptr, nullptr, nullptr);
-    definition.dialog.style = WS_CHILD | WS_VISIBLE;
-    HWND window = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &definition.dialog, container, DialogProc, 0);
+    layout.dialog.style = WS_CHILD | WS_VISIBLE;
+    HWND window = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, container, DialogProc, 0);
     Check(window != nullptr, "create hidden editor test dialog");
     HWND list = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY,
         10, 10, 140, 300, window, reinterpret_cast<HMENU>(2014), nullptr, nullptr);
@@ -957,7 +960,7 @@ static void EditorTests()
                 "serialized property order matches frontend top-to-bottom positions");
             previousProperty=input;
         }
-        for (size_t p=0; p<SW::Settings::None; ++p)
+        for (int p=0; p<SW::Settings::None; ++p)
         {
             if(p==SW::Settings::Stock) continue;
             bool present=false;

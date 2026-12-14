@@ -7,7 +7,7 @@ typedef struct IUnknown IUnknown;
 #include <array>
 #include <cstring>
 #include <new>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "NetworkTeams.h"
 #include "ColourMaps.h"
 #include "OnlineAlliances.h"
@@ -371,7 +371,6 @@ namespace
         ReceiveStartPacket(sender, host, packet, payloadLength);
         if (IsStartPacket(packet, payloadLength) && payloadLength < NativeStartPacketSize) return;
         originalReceiveRoundPacket(object, sender, packet, length);
-        if (alliances.afterReceive) alliances.afterReceive(object, sender, packet, payloadLength, true);
     }
 
     bool SetHostListMode(BYTE mode)
@@ -388,19 +387,10 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19) return false;
+        if (!Hooks::FrontendHeaders(frontend, GameRva + 0x10d8)) return false;
         // Validate first-round and subsequent network launch callers. Local games keep their
         // native controller handling and joiners keep the human-only team list.
         if (memcmp(frontend + HostListModeRva, "\x6a\x00\x8b\x4d\xb4\x81\xc1\xe8\x1c\x00\x00\xe8\x2c\x13\xfd\xff", 16) ||
-            memcmp(frontend + WriteGameRva, "\x55\x8b\xec\x6a\xff\x68\x1b\x91\x4e\x00", 10) ||
-            memcmp(frontend + AddTreeTeamRva, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9) ||
-            memcmp(frontend + ReceiveRoundPacketRva, "\x55\x8b\xec\x6a\xff\x68\x17\xcf\x4e\x00", 10) ||
-            memcmp(frontend + InitResultsRva, "\x55\x8b\xec\x6a\xff\x68\xfb\x02\x4f\x00", 10) ||
-            memcmp(frontend + RefreshResultsRva, "\x55\x8b\xec\x6a\xff\x68\x0e\x03\x4f\x00", 10) ||
             memcmp(frontend + 0x6123b, "\xe8\xec\x1c\xfa\xff", 5) ||
             memcmp(frontend + 0x63519, "\xe8\x0e\xfa\xf9\xff", 5) ||
             memcmp(frontend + 0x3594b, "\xe8\x53\xd2\xfc\xff", 5) ||
@@ -409,42 +399,19 @@ namespace
             memcmp(frontend + 0x64065, "\xe8\x39\xeb\xf9\xff", 5) ||
             memcmp(frontend + 0x6319d, "\x68\xd2\x77\x5a\x00\xb9\x98\x76\x5a\x00\xe8\xbc\x02\xfa\xff\x8b\x4d\xf0\x89\x81\xa8\x00\x00\x00", 24)) return false;
         image = frontend;
-        const struct Hook
-        {
-            size_t rva;
-            void* detour;
-            void** original;
-        } hooks[] = {
-            { WriteGameRva, reinterpret_cast<void*>(SaveGame), reinterpret_cast<void**>(&originalWriteGame) },
-            { AddTreeTeamRva, reinterpret_cast<void*>(AddComputerTeamRow), reinterpret_cast<void**>(&originalAddTreeTeam) },
-            { ReceiveRoundPacketRva, reinterpret_cast<void*>(ReceiveNextRoundPacket), reinterpret_cast<void**>(&originalReceiveRoundPacket) },
-            { InitResultsRva, reinterpret_cast<void*>(InitComputerResults), reinterpret_cast<void**>(&originalInitResults) },
-            { RefreshResultsRva, reinterpret_cast<void*>(RefreshComputerResults), reinterpret_cast<void**>(&originalRefreshResults) },
+        const Hooks::Site hooks[] = {
+            { WriteGameRva, "\x55\x8b\xec\x6a\xff\x68\x1b\x91\x4e\x00", 10,
+                reinterpret_cast<void*>(SaveGame), reinterpret_cast<void**>(&originalWriteGame) },
+            { AddTreeTeamRva, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9,
+                reinterpret_cast<void*>(AddComputerTeamRow), reinterpret_cast<void**>(&originalAddTreeTeam) },
+            { ReceiveRoundPacketRva, "\x55\x8b\xec\x6a\xff\x68\x17\xcf\x4e\x00", 10,
+                reinterpret_cast<void*>(ReceiveNextRoundPacket), reinterpret_cast<void**>(&originalReceiveRoundPacket) },
+            { InitResultsRva, "\x55\x8b\xec\x6a\xff\x68\xfb\x02\x4f\x00", 10,
+                reinterpret_cast<void*>(InitComputerResults), reinterpret_cast<void**>(&originalInitResults) },
+            { RefreshResultsRva, "\x55\x8b\xec\x6a\xff\x68\x0e\x03\x4f\x00", 10,
+                reinterpret_cast<void*>(RefreshComputerResults), reinterpret_cast<void**>(&originalRefreshResults) },
         };
-        size_t created = 0;
-        for (const auto& hook : hooks)
-        {
-            if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK) break;
-            ++created;
-        }
-        bool success = created == sizeof(hooks) / sizeof(hooks[0]);
-        if (success)
-            for (const auto& hook : hooks)
-                if (MH_QueueEnableHook(image + hook.rva) != MH_OK)
-                {
-                    success = false;
-                    break;
-                }
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success || !SetHostListMode(1))
-        {
-            for (size_t i = 0; i < created; ++i)
-            {
-                MH_DisableHook(image + hooks[i].rva);
-                MH_RemoveHook(image + hooks[i].rva);
-            }
-            return false;
-        }
+        if (!Hooks::Install(image, hooks, [] { return SetHostListMode(1); })) return false;
         receivedTeams = {};
         lobbyTeams = {};
         joiningTree = nullptr;

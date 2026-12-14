@@ -8,7 +8,7 @@ typedef struct IUnknown IUnknown;
 #include <cstring>
 #include <string>
 #include <vector>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "Alliances.h"
 #include "OnlineAlliances.h"
 
@@ -314,6 +314,22 @@ namespace
         return originalWrite(object, filename);
     }
 
+    // Treat an exception exactly like a failed native write, including when
+    // taking the scoring snapshot or calling through the CPU writer hook.
+    struct LaunchGuard
+    {
+        const std::string& path;
+        bool published = false;
+        bool committed = false;
+
+        ~LaunchGuard()
+        {
+            if (published && !committed) DeleteFileA(path.c_str());
+            if (const auto complete = OnlineAlliances::Callbacks().launchComplete)
+                complete(committed);
+        }
+    };
+
     int __fastcall WriteGame(void* object, void*, const char* filename)
     {
         const void* caller = _ReturnAddress();
@@ -323,6 +339,7 @@ namespace
         // Publish before the native writer: failure stops its local launch path.
         // Quick Play clears previous alliances; online launches supply their own mapping.
         DeleteFileA(path.c_str());
+        LaunchGuard launch{ path };
         std::array<BYTE, 7> data{};
         auto& online = OnlineAlliances::Callbacks();
         bool localLaunch = false;
@@ -330,10 +347,10 @@ namespace
         if ((prepareLocal && !prepareLocal(object, data, localLaunch)) ||
             (online.launch && !online.launch(object, caller, localLaunch, data)) || !SaveSidecar(path, data))
         {
-            if (online.launchComplete) online.launchComplete(false);
             OutputDebugStringA("fkSettings: failed to write teams.dat; game data write reported as failed.\n");
             return 0;
         }
+        launch.published = true;
         std::vector<MatchTeam> pendingTeams;
         if (data[0])
             for (size_t slot = 0; slot < 6; ++slot)
@@ -341,22 +358,18 @@ namespace
                     pendingTeams.push_back({ reinterpret_cast<const char*>(static_cast<const BYTE*>(object) + 0x486 + slot * 0x108),
                         data[slot + 1], static_cast<const BYTE*>(object)[0x485 + slot * 0x108] });
         const int result = CallGameWriter(object, filename, caller);
-        if (online.launchComplete) online.launchComplete(result == 1);
-        if (result != 1) DeleteFileA(path.c_str());
-        else launchedTeams.swap(pendingTeams);
+        if (result == 1)
+        {
+            launchedTeams.swap(pendingTeams);
+            launch.committed = true;
+        }
         return result;
     }
 
     bool InstallInImage(BYTE* frontend)
     {
-        if (!frontend) return false;
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x1862e0) return false;
-        struct Hook { size_t rva; const char* signature; size_t length; void* detour; void** original; };
-        const Hook hooks[] = {
+        if (!Hooks::FrontendHeaders(frontend, 0x1862e0)) return false;
+        const Hooks::Site hooks[] = {
             { 0x2bcfc, "\x55\x8b\xec\x83\xec\x14\x89\x4d\xec", 9, reinterpret_cast<void*>(ShuffleTeams), reinterpret_cast<void**>(&originalShuffle) },
             // Hook the shared jump thunk, leaving NetworkTeams' writer hook free.
             { 0x2ba3, "\xe9\x90\x42\x02\x00", 5, reinterpret_cast<void*>(WriteGame), reinterpret_cast<void**>(&originalWrite) },
@@ -364,24 +377,9 @@ namespace
             { 0x1e9bc, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(ReadResults), reinterpret_cast<void**>(&originalReadResults) },
             { 0x7d917, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(DrawStatisticsString), reinterpret_cast<void**>(&originalDrawString) },
         };
-        for (const auto& hook : hooks)
-            if (memcmp(frontend + hook.rva, hook.signature, hook.length)) return false;
         if (memcmp(frontend + 0x2bd78, "\x55\x8b\xec\x81\xec\x10\x01\x00\x00", 9) ||
             memcmp(frontend + 0x96770, "\xe8\x0b\x6f\x00\x00", 5)) return false;
-        std::vector<void*> created;
-        bool success = true;
-        for (const auto& hook : hooks)
-        {
-            void* target = frontend + hook.rva;
-            if (MH_CreateHook(target, hook.detour, hook.original) != MH_OK) { success = false; break; }
-            created.push_back(target);
-        }
-        if (success)
-            for (void* target : created)
-                if (MH_QueueEnableHook(target) != MH_OK) { success = false; break; }
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success)
-            for (void* target : created) { MH_DisableHook(target); MH_RemoveHook(target); }
+        const bool success = Hooks::Install(frontend, hooks);
         if (success)
         {
             statistics = frontend + 0x17eb60;

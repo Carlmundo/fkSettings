@@ -402,6 +402,15 @@ static void NetworkTests()
         const int calls = receiveCalls;
         FN::ReceiveLobbyPacket(lobby.data(), nullptr, 42, native.data(), 4 + transport * 4);
         Check(receiveCalls == calls, "short native option packet dropped before unbounded native decoder");
+        // Lobby hooks can be active even when the optional editor failed to install.
+        EO::enabled = false;
+        const auto previous = EO::values;
+        FN::ReceiveLobbyPacket(lobby.data(), nullptr, 42, native.data(), static_cast<uint32_t>(native.size() - 1 + transport * 4));
+        Check(receiveCalls == calls, "disabled options still reject an incomplete native record");
+        FN::ReceiveLobbyPacket(lobby.data(), nullptr, 42, native.data(), static_cast<uint32_t>(native.size() + transport * 4));
+        Check(receiveCalls == calls + 1 && receivedLength == native.size() && EO::values == previous,
+            "disabled options pass complete records to the native decoder without changing settings");
+        EO::enabled = true;
     }
     auto pages = static_cast<BYTE*>(VirtualAlloc(nullptr, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     Check(pages != nullptr, "allocate guarded receive fixture");

@@ -3,7 +3,7 @@ typedef struct IUnknown IUnknown;
 #include <Windows.h>
 #include <cstdint>
 #include <cstring>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "FrontendNetwork.h"
 #include "SecretWeapons.h"
 #include "NetworkTeams.h"
@@ -143,9 +143,14 @@ namespace
             originalReceivePacket(object, sender, packet, packetType == 0x19 &&
                 payloadLength >= ExtendedOptions::NativePacketSize ?
                 static_cast<uint32_t>(ExtendedOptions::NativePacketSize) : length);
-            if (lobbySize) NetworkTeams::ReceiveLobbyPacket(object, sender, packet, payloadLength);
-            if (alliances.afterReceive) alliances.afterReceive(object, sender, packet, payloadLength, false);
-            if (packetType == 5) ColourMaps::JoiningLobby(object);
+            // Only roster updates need a second pass. A start can destroy the
+            // lobby and its tree inside the native dispatcher.
+            if (lobbySize)
+            {
+                NetworkTeams::ReceiveLobbyPacket(object, sender, packet, payloadLength);
+                if (alliances.afterLobbyUpdate) alliances.afterLobbyUpdate(object, sender);
+                if (packetType == 5) ColourMaps::JoiningLobby(object);
+            }
             return;
         }
         SecretWeapons::ReceiveNetworkPacket(object, sender, host, packet, payloadLength, ReceiveNativePacket);
@@ -153,58 +158,17 @@ namespace
 
 bool InstallInImage(BYTE* frontendImage)
 {
+    if (!Hooks::FrontendHeaders(frontendImage, 0x188b14 + sizeof(uint32_t))) return false;
     image = frontendImage;
-    auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-        return false;
-    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-        nt->FileHeader.TimeDateStamp != 0x3587be19)
-        return false;
 
-    struct Hook
-    {
-        size_t rva;
-        const char* signature;
-        size_t signatureLength;
-        void* detour;
-        void** original;
-    };
-    const Hook hooks[] = {
+    const Hooks::Site hooks[] = {
         { 0x1e29a, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9, reinterpret_cast<void*>(SendPacketToPlayer), reinterpret_cast<void**>(&originalSendToPlayer) },
         { 0x1e3c4, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9, reinterpret_cast<void*>(SendPacketToAll), reinterpret_cast<void**>(&originalSendToAll) },
         { 0x39e41, "\x55\x8b\xec\x6a\xff\x68\x6d\xa0\x4e\x00", 10, reinterpret_cast<void*>(ReceiveLobbyPacket), reinterpret_cast<void**>(&originalReceivePacket) },
         { 0x3975e, "\x55\x8b\xec\x6a\xff\x68\x32\xa0\x4e\x00", 10, reinterpret_cast<void*>(InitJoiningLobby), reinterpret_cast<void**>(&originalJoinInit) },
     };
-    // Check every site before creating any hook; addresses are relative to this executable.
-    for (const auto& hook : hooks)
-        if (memcmp(image + hook.rva, hook.signature, hook.signatureLength) != 0)
-            return false;
     if (memcmp(image + 0x1e32f, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9)) return false;
-    size_t created = 0;
-    for (const auto& hook : hooks)
-    {
-        if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK)
-            break;
-        ++created;
-    }
-    const size_t hookCount = sizeof(hooks) / sizeof(hooks[0]);
-    bool success = created == hookCount;
-    if (success)
-        for (const auto& hook : hooks)
-            if (MH_QueueEnableHook(image + hook.rva) != MH_OK)
-            {
-                success = false;
-                break;
-            }
-    if (success)
-        success = MH_ApplyQueued() == MH_OK;
-    if (!success)
-        for (size_t i = 0; i < created; ++i)
-        {
-            MH_DisableHook(image + hooks[i].rva);
-            MH_RemoveHook(image + hooks[i].rva);
-        }
+    const bool success = Hooks::Install(image, hooks);
     if (success)
     {
         OnlineAlliances::Callbacks().send = SendFinalPacket;

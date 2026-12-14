@@ -7,7 +7,7 @@ typedef struct IUnknown IUnknown;
 #include <cstring>
 #include <new>
 #include <cmath>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "ChatFont.h"
 #include "DpiScale.h"
 
@@ -123,22 +123,14 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        if (!frontend) return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x50dd9) return false;
-        if (memcmp(frontend + HistoryInitRva, "\x55\x8b\xec\x83\xec\x18\x89\x4d\xec", 9) ||
-            memcmp(frontend + 0x50d6f, "\x8b\xc8\x8b\x45\xfc\x99\xf7\xf9\x83\xc0\x01", 11) ||
+        if (!Hooks::FrontendHeaders(frontend, 0x50dd9)) return false;
+        if (memcmp(frontend + 0x50d6f, "\x8b\xc8\x8b\x45\xfc\x99\xf7\xf9\x83\xc0\x01", 11) ||
             memcmp(frontend + 0x50d7a, "\x8b\x55\xec\x89\x42\x48", 6)) return false;
-        void* target = frontend + HistoryInitRva;
-        if (MH_CreateHook(target, reinterpret_cast<void*>(InitializeHistory),
-            reinterpret_cast<void**>(&originalHistoryInit)) != MH_OK) return false;
-        if (MH_QueueEnableHook(target) == MH_OK && MH_ApplyQueued() == MH_OK) return true;
-        MH_DisableHook(target);
-        MH_RemoveHook(target);
-        return false;
+        const Hooks::Site hooks[] = {
+            { HistoryInitRva, "\x55\x8b\xec\x83\xec\x18\x89\x4d\xec", 9,
+                reinterpret_cast<void*>(InitializeHistory), reinterpret_cast<void**>(&originalHistoryInit) }
+        };
+        return Hooks::Install(frontend, hooks);
     }
 }
 

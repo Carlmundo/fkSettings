@@ -96,6 +96,8 @@ static std::vector<BYTE> NativeOnlinePacket(uint32_t type)
 static void __fastcall OnlineReceiveNative(void* object, void*, uint32_t sender, const void* packet, uint32_t length)
 {
     ++onlineReceives; onlineNativeLength = length;
+    // The native start handler may destroy the joining tree during dispatch.
+    if (ON::PacketType(packet, length) == 14) ON::session.tree = nullptr;
     if (ON::PacketType(packet, length) == 5)
     {
         const BYTE* data = static_cast<const BYTE*>(packet) + 8;
@@ -325,8 +327,11 @@ static void OnlinePacketTests()
             "custom state is consumed and changes the client only after a host broadcast");
         auto stale = update;
         auto state = reinterpret_cast<ON::StatePacket*>(stale.data()); state->state.revision = clientRevision;
+        state->state.teams[2].colour = 2;
+        const auto currentRevision = ON::session.revision;
         FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, stale.data(), static_cast<uint32_t>(stale.size()) + reliable * 4);
-        Check(ON::session.teams[2].colour == 1, "stale updates cannot undo a newer colour choice");
+        Check(ON::session.teams[2].colour == 1 && ON::session.revision == currentRevision,
+            "stale updates cannot undo a newer colour choice or roll back the revision");
         state->state.revision += 10; state->state.teams[2].colour = 6;
         FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, BobId, stale.data(), static_cast<uint32_t>(stale.size()) + reliable * 4);
         Check(ON::session.teams[2].colour == 1, "non-host packets cannot publish alliance settings");
@@ -342,6 +347,11 @@ static void OnlinePacketTests()
         const auto launch = onlineSent;
         Check(launch.size() == 20 + 112 + sizeof(ON::State), "start message carries CPU and alliance data together");
         ON::session = clientSession; LocalPlayer(AliceId);
+        Check(ON::session.tree != nullptr, "joining tree is attached before the initial start");
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, launch.data(), static_cast<uint32_t>(launch.size()) + reliable * 4);
+        Check(ON::Valid(ON::session.round) && ON::session.tree == nullptr,
+            "initial start freezes alliance data without reattaching a destroyed lobby tree");
+        ON::session = clientSession;
         memcpy(results.data() + 0xa8, &HostId, 4);
         ON::Lobby(results.data(), false, true, false);
         NT::ReceiveNextRoundPacket(results.data(), nullptr, HostId, launch.data(), static_cast<uint32_t>(launch.size()) + reliable * 4);

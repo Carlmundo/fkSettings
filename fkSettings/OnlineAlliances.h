@@ -15,7 +15,7 @@ namespace OnlineAlliances
         SendToHost sendToHost = nullptr;
         bool (*extend)(const void*, uint32_t, std::vector<unsigned char>&) = nullptr;
         bool (*receive)(void*, uint32_t, uint32_t, const void*, uint32_t&, bool) = nullptr;
-        void (*afterReceive)(void*, uint32_t, const void*, uint32_t, bool) = nullptr;
+        void (*afterLobbyUpdate)(void*, uint32_t) = nullptr;
         bool (*hostReceive)(void*, uint32_t, const void*, uint32_t, bool) = nullptr;
         void (*lobby)(void*, bool, bool, bool) = nullptr;
         void (*treeChanged)(void*) = nullptr;

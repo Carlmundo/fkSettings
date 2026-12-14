@@ -7,7 +7,7 @@ typedef struct IUnknown IUnknown;
 #include <new>
 #include <string>
 #include <vector>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "ExtendedOptions.h"
 #include "ExtendedOptionsStrings.h"
 #include "SecretWeapons.h"
@@ -612,14 +612,14 @@ namespace
     bool InstallInImage(BYTE* frontend)
     {
         enabled = false;
+        if (!Hooks::FrontendHeaders(frontend, OptionsRva + NativePayloadSize)) return false;
         image = frontend;
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19) return false;
-        struct Hook { size_t rva; const char* signature; size_t length; void* detour; void** original; };
-        const Hook hooks[] = {
+        BYTE copy[] = { 0xb9, 0x20, 0, 0, 0, 0xbe, 0, 0, 0, 0, 0xbf, 0, 0, 0, 0, 0xf3, 0xa5 };
+        const uint32_t source = reinterpret_cast<uint32_t>(image + 0x186358);
+        const uint32_t destination = reinterpret_cast<uint32_t>(image + OptionsRva);
+        memcpy(copy + 6, &source, 4);
+        memcpy(copy + 11, &destination, 4);
+        const Hooks::Site hooks[] = {
             { 0x57d20, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(CreateOptionsPage), reinterpret_cast<void**>(&originalCreatePage) },
             { 0x97780, "\x8b\x44\x24\x08\x8b\x4c\x24\x04", 8, reinterpret_cast<void*>(OpenFile), reinterpret_cast<void**>(&originalOpen) },
             { 0x97500, "\x56\x8b\x74\x24\x08\x57\x83\xcf\xff", 9, reinterpret_cast<void*>(CloseFile), reinterpret_cast<void**>(&originalClose) },
@@ -628,18 +628,16 @@ namespace
             { 0x592b6, "\xe8\xde\x9d\xfa\xff", 5, reinterpret_cast<void*>(SaveRepeatSwings), nullptr },
             { 0x1e6fe, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(ScanOptionSchemes), reinterpret_cast<void**>(&originalScanSchemes) },
             { 0x1e22b, "\x55\x8b\xec\x51\x89\x4d\xfc\x68\x80\x00\x00\x00", 12, reinterpret_cast<void*>(LoadDefaultOptions), reinterpret_cast<void**>(&originalLoadDefaultOptions) },
+            { 0x9cdc, copy, sizeof(copy), reinterpret_cast<void*>(Default0), &defaultTrampolines[0] },
+            { 0x9ff8, copy, sizeof(copy), reinterpret_cast<void*>(Default1), &defaultTrampolines[1] },
+            { 0xa5d4, copy, sizeof(copy), reinterpret_cast<void*>(Default2), &defaultTrampolines[2] },
+            { 0x31cd9, copy, sizeof(copy), reinterpret_cast<void*>(Default3), &defaultTrampolines[3] },
+            { 0x392c0, copy, sizeof(copy), reinterpret_cast<void*>(Default4), &defaultTrampolines[4] },
+            { 0x586a3, copy, sizeof(copy), reinterpret_cast<void*>(Default5), &defaultTrampolines[5] },
+            { 0x5899e, copy, sizeof(copy), reinterpret_cast<void*>(Default6), &defaultTrampolines[6] },
+            { 0x59611, copy, sizeof(copy), reinterpret_cast<void*>(Default7), &defaultTrampolines[7] },
+            { 0x59e3d, copy, sizeof(copy), reinterpret_cast<void*>(Default8), &defaultTrampolines[8] },
         };
-        const size_t defaultSites[] = { 0x9cdc, 0x9ff8, 0xa5d4, 0x31cd9, 0x392c0, 0x586a3, 0x5899e, 0x59611, 0x59e3d };
-        void* detours[] = { Default0, Default1, Default2, Default3, Default4, Default5, Default6, Default7, Default8 };
-        BYTE copy[] = { 0xb9, 0x20, 0, 0, 0, 0xbe, 0, 0, 0, 0, 0xbf, 0, 0, 0, 0, 0xf3, 0xa5 };
-        const uint32_t source = reinterpret_cast<uint32_t>(image + 0x186358);
-        const uint32_t destination = reinterpret_cast<uint32_t>(image + OptionsRva);
-        memcpy(copy + 6, &source, 4);
-        memcpy(copy + 11, &destination, 4);
-        for (const auto& hook : hooks)
-            if (memcmp(image + hook.rva, hook.signature, hook.length) != 0) return false;
-        for (const auto rva : defaultSites)
-            if (memcmp(image + rva, copy, sizeof(copy)) != 0) return false;
         if (memcmp(image + 0xcf5b5, "\xb8\x44\x1b", 3) != 0 ||
             memcmp(image + 0x57e6f, "\x55\x8b\xec\x83\xec\x08", 6) != 0) return false;
         // Check the surrounding branch and the specific Repeat swings save
@@ -656,28 +654,10 @@ namespace
         loadSpecialString = image + 0x580fe;
         afterReadRepeatSwings = image + 0x592bb;
         getNativeControl = reinterpret_cast<GetNativeControl>(image + 0xc47a6);
-        std::vector<void*> created;
-        bool success = true;
-        for (const auto& hook : hooks)
-        {
-            if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK) { success = false; break; }
-            created.push_back(image + hook.rva);
-        }
-        for (size_t i = 0; i < 9 && success; ++i)
-        {
-            if (MH_CreateHook(image + defaultSites[i], detours[i], &defaultTrampolines[i]) != MH_OK) { success = false; break; }
-            created.push_back(image + defaultSites[i]);
-        }
         setScrollSizes = reinterpret_cast<SetScrollSizes>(image + 0xcf5b5);
         markEdited = reinterpret_cast<MarkEdited>(image + 0x57e6f);
-        if (success)
-            for (void* target : created)
-                if (MH_QueueEnableHook(target) != MH_OK) { success = false; break; }
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success)
-            for (void* target : created) { MH_DisableHook(target); MH_RemoveHook(target); }
-        enabled = success;
-        return success;
+        enabled = Hooks::Install(image, hooks);
+        return enabled;
     }
 }
 
@@ -749,11 +729,12 @@ bool ExtendPacket(const void* packet, uint32_t length, Packet& extended)
 bool ReceivePacket(uint32_t sender, uint32_t host, const void* packet, uint32_t length)
 {
     uint32_t type = 0;
-    if (!enabled || !packet || length < sizeof(type)) return true;
+    if (!packet || length < sizeof(type)) return false;
     memcpy(&type, packet, sizeof(type));
     if (type != 0x19) return true;
+    // The shared lobby dispatcher remains installed when this feature is unavailable.
     if (length < NativePacketSize) return false;
-    if (sender == host)
+    if (enabled && sender == host)
     {
         values.fill(0);
         if (length == NativePacketSize + LegacyExtensionSize || length == Packet{}.size())

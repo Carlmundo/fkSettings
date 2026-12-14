@@ -9,7 +9,7 @@ typedef struct IUnknown IUnknown;
 #include <new>
 #include <string>
 #include <vector>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "OfflineAlliances.h"
 #include "Alliances.h"
 
@@ -384,34 +384,13 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        if (!frontend) return false;
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return false;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x1862e0) return false;
-        struct Hook { size_t rva; const char* signature; size_t length; void* detour; void** original; };
-        const Hook hooks[] = {
+        if (!Hooks::FrontendHeaders(frontend, 0x1862e0)) return false;
+        const Hooks::Site hooks[] = {
             { 0x78f7b, "\x55\x8b\xec\x6a\xff\x68", 6, reinterpret_cast<void*>(RefreshControls), reinterpret_cast<void**>(&originalRefresh) },
             { 0x79343, "\x55\x8b\xec\x83\xec\x0c\x89\x4d\xf4", 9, reinterpret_cast<void*>(Play), reinterpret_cast<void**>(&originalPlay) },
             { 0x77da2, "\x55\x8b\xec\x83\xec\x24\x89\x4d\xe4", 9, reinterpret_cast<void*>(NextRound), reinterpret_cast<void**>(&originalNextRound) },
         };
-        for (const auto& hook : hooks)
-            if (memcmp(frontend + hook.rva, hook.signature, hook.length)) return false;
-        std::vector<void*> created;
-        bool success = true;
-        for (const auto& hook : hooks)
-        {
-            void* target = frontend + hook.rva;
-            if (MH_CreateHook(target, hook.detour, hook.original) != MH_OK) { success = false; break; }
-            created.push_back(target);
-        }
-        if (success)
-            for (void* target : created)
-                if (MH_QueueEnableHook(target) != MH_OK) { success = false; break; }
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success)
-            for (void* target : created) { MH_DisableHook(target); MH_RemoveHook(target); }
+        const bool success = Hooks::Install(frontend, hooks);
         if (success) RegisterLocalHandlers();
         return success;
     }

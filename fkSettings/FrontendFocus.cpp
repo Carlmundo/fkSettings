@@ -4,7 +4,7 @@ typedef struct IUnknown IUnknown;
 #include <commctrl.h>
 #include <intrin.h>
 #include <cstring>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "FrontendFocus.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -159,12 +159,8 @@ namespace
 
     bool InstallInImage(BYTE* frontend)
     {
-        if (!frontend) return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(frontend);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(frontend + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0x1bc008) return false;
+        const auto nt = Hooks::FrontendHeaders(frontend, 0x1bc008);
+        if (!nt) return false;
         if (memcmp(frontend + 0x25b80, "\x55\x8b\xec\x51\x89\x4d\xfc\x8b\x45\xfc\x05\xa4\x00\x00\x00", 15) ||
             memcmp(frontend + 0x25ba6, "\x55\x8b\xec\x51\x89\x4d\xfc\x6a\x09\x8b\x4d\xfc", 12)) return false;
         for (size_t site : EngineWaitSites)
@@ -178,35 +174,16 @@ namespace
                 operand != nt->OptionalHeader.ImageBase + 0x1bc004) return false;
         }
 
-        void* waitTarget = nullptr;
-        if (MH_CreateHookApiEx(L"kernel32", "WaitForSingleObject", reinterpret_cast<void*>(Wait),
-            reinterpret_cast<void**>(&originalWait), &waitTarget) != MH_OK) return false;
-        struct Hook { void* target; void* detour; void** original; };
-        const Hook hooks[] = {
-            { frontend + 0x25b80, reinterpret_cast<void*>(Minimize), reinterpret_cast<void**>(&originalMinimize) },
-            { frontend + 0x25ba6, reinterpret_cast<void*>(Restore), reinterpret_cast<void**>(&originalRestore) }
-        };
-        size_t created = 0;
-        for (const auto& hook : hooks)
-        {
-            if (MH_CreateHook(hook.target, hook.detour, hook.original) != MH_OK) break;
-            ++created;
-        }
+        Hooks::Batch<3> batch;
+        if (!batch.AddApi(L"kernel32", "WaitForSingleObject", reinterpret_cast<void*>(Wait),
+                reinterpret_cast<void**>(&originalWait)) ||
+            !batch.Add(frontend + 0x25b80, reinterpret_cast<void*>(Minimize), reinterpret_cast<void**>(&originalMinimize)) ||
+            !batch.Add(frontend + 0x25ba6, reinterpret_cast<void*>(Restore), reinterpret_cast<void**>(&originalRestore)))
+            return false;
         image = frontend;
         launchWindow = nullptr;
         InterlockedExchange(&launchThread, 0);
-        bool ready = created == 2 && MH_QueueEnableHook(waitTarget) == MH_OK;
-        for (const auto& hook : hooks)
-            if (ready) ready = MH_QueueEnableHook(hook.target) == MH_OK;
-        if (ready && MH_ApplyQueued() == MH_OK) return true;
-        MH_DisableHook(waitTarget);
-        MH_RemoveHook(waitTarget);
-        for (size_t i = 0; i < created; ++i)
-        {
-            MH_DisableHook(hooks[i].target);
-            MH_RemoveHook(hooks[i].target);
-        }
-        return false;
+        return batch.Commit();
     }
 }
 

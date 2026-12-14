@@ -10,7 +10,7 @@ typedef struct IUnknown IUnknown;
 #include <new>
 #include <vector>
 #include <climits>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "SecretWeapons.h"
 #include "SecretWeaponsStrings.h"
 #include "ExtendedOptions.h"
@@ -1141,24 +1141,10 @@ namespace
 
 bool InstallInImage(BYTE* frontendImage)
 {
+    if (!Hooks::FrontendHeaders(frontendImage, 0x187648 + NativeSchemePayloadSize)) return false;
     image = frontendImage;
-    auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-        return false;
-    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-        nt->FileHeader.TimeDateStamp != 0x3587be19)
-        return false;
 
-    struct Hook
-    {
-        size_t rva;
-        const char* signature;
-        size_t signatureLength;
-        void* detour;
-        void** original;
-    };
-    const Hook hooks[] = {
+    const Hooks::Site hooks[] = {
         { 0x89243, "\x55\x8b\xec\x6a\xff\x68\x3a\x04\x4f\x00", 6, reinterpret_cast<void*>(InitEditor), reinterpret_cast<void**>(&originalInit) },
         { 0x89475, "\x55\x8b\xec\x6a\xff\x68\x4e\x04\x4f\x00", 6, reinterpret_cast<void*>(SelectWeapon), reinterpret_cast<void**>(&originalSelect) },
         { 0xd760, "\x55\x8b\xec\x51\x89\x4d\xfc\x6a\x00\x6a\x00\x68\x88\x01\x00\x00", 16, reinterpret_cast<void*>(GetSelection), reinterpret_cast<void**>(&originalSelection) },
@@ -1175,37 +1161,9 @@ bool InstallInImage(BYTE* frontendImage)
         memcmp(image + 0x2cd4, "\xe9\xf0\xcb\x01\x00", 5) != 0 ||
         memcmp(image + 0x1f8c9, "\x55\x8b\xec\x6a\xff\x68", 6) != 0)
         return false;
-    // Check every site before creating any hook; addresses are relative to this executable.
-    for (const auto& hook : hooks)
-        if (memcmp(image + hook.rva, hook.signature, hook.signatureLength) != 0)
-            return false;
     loadNativeString = reinterpret_cast<LoadNativeString>(image + 0xc5b02);
     playSelectionSound = reinterpret_cast<PlayNativeSound>(image + 0x1f8c9);
-    size_t created = 0;
-    for (const auto& hook : hooks)
-    {
-        if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK)
-            break;
-        ++created;
-    }
-    const size_t hookCount = sizeof(hooks) / sizeof(hooks[0]);
-    bool success = created == hookCount;
-    if (success)
-        for (const auto& hook : hooks)
-            if (MH_QueueEnableHook(image + hook.rva) != MH_OK)
-            {
-                success = false;
-                break;
-            }
-    if (success)
-        success = MH_ApplyQueued() == MH_OK;
-    if (!success)
-        for (size_t i = 0; i < created; ++i)
-        {
-            MH_DisableHook(image + hooks[i].rva);
-            MH_RemoveHook(image + hooks[i].rva);
-        }
-    return success;
+    return Hooks::Install(image, hooks);
 }
 }
 

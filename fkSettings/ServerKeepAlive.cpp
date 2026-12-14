@@ -5,7 +5,7 @@ typedef struct IUnknown IUnknown;
 #include <cstdint>
 #include <cstring>
 #include <vector>
-#include "include/MinHook.h"
+#include "Hooks.h"
 #include "ServerKeepAlive.h"
 
 namespace ServerKeepAlive
@@ -144,17 +144,10 @@ namespace
 
     bool InstallInImage(BYTE* image)
     {
-        if (!image) return false;
-        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-            nt->FileHeader.TimeDateStamp != 0x3587be19 || nt->OptionalHeader.SizeOfImage < 0xe4a94)
-            return false;
+        if (!Hooks::FrontendHeaders(image, 0xe4a94)) return false;
 
-        struct Hook { size_t rva; const char* signature; size_t length; void* detour; void** original; };
         // Check only the non-relocatable prologue bytes of SEH functions.
-        const Hook hooks[] = {
+        const Hooks::Site hooks[] = {
             { LoginRva, "\x55\x8b\xec\x83\xec\x24\x89\x4d\xe0", 9,
                 reinterpret_cast<void*>(LogIn), reinterpret_cast<void**>(&originalLogin) },
             { PollRva, "\x55\x8b\xec\x6a\xff\x68", 6,
@@ -166,32 +159,11 @@ namespace
             { SendRva, "\x55\x8b\xec\x6a\xff\x68", 6,
                 reinterpret_cast<void*>(Serialize), reinterpret_cast<void**>(&send) }
         };
-        for (const auto& hook : hooks)
-            if (memcmp(image + hook.rva, hook.signature, hook.length)) return false;
-        if (memcmp(image + SendRva, "\x55\x8b\xec\x6a\xff\x68", 6) ||
-            memcmp(image + 0x168a9, "\x8b\x45\xd8\x83\xb8\x80\x20\x00\x00\x65", 10) ||
+        if (memcmp(image + 0x168a9, "\x8b\x45\xd8\x83\xb8\x80\x20\x00\x00\x65", 10) ||
             memcmp(image + 0x4f706, "\x6a\x04\x8b\x45\x80\x83\xc0\x08\x50", 9) ||
             memcmp(image + 0xe4a73, "\x83\x7e\x04\xff", 4)) return false;
 
-        size_t created = 0;
-        for (const auto& hook : hooks)
-        {
-            if (MH_CreateHook(image + hook.rva, hook.detour, hook.original) != MH_OK) break;
-            ++created;
-        }
-        bool success = created == sizeof(hooks) / sizeof(hooks[0]);
-        for (const auto& hook : hooks)
-            if (success) success = MH_QueueEnableHook(image + hook.rva) == MH_OK;
-        if (success) success = MH_ApplyQueued() == MH_OK;
-        if (!success)
-        {
-            for (size_t i = 0; i < created; ++i)
-            {
-                MH_DisableHook(image + hooks[i].rva);
-                MH_RemoveHook(image + hooks[i].rva);
-            }
-            return false;
-        }
+        if (!Hooks::Install(image, hooks)) return false;
         if (timer) KillTimer(nullptr, timer);
         timer = 0;
         connections.clear();
