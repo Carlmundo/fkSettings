@@ -22,6 +22,45 @@ namespace
     TabOrder::Batch* tabOrder = nullptr;
     DWORD dialogIdSlot = TLS_OUT_OF_INDEXES;
 
+    bool HideRoomCounts(BYTE* image)
+    {
+        // Take the frontend's existing paths for a plain room name. Skipping
+        // the count updates and removal also preserves names like "League [UK]".
+        constexpr struct { size_t rva; char code[10]; } sites[] = {
+            { 0x6c1d2, "\x75\x20\x8b\x4d\xf0\x0f\xbe\x51\x0d" }, // Add room
+            { 0x6f8d6, "\x75\x15\x8b\x4d\xfc\x8b\x51\x04\x52" }, // Increment count
+            { 0x6f8ff, "\x75\x15\x8b\x55\xf8\x8b\x42\x04\x50" }, // Decrement count
+            { 0x700b8, "\x74\x47\x6a\x5b\x8d\x4d\xec\xe8\x1a" }, // Strip count from title
+        };
+        if (!Hooks::FrontendHeaders(image, 0x70113)) return false;
+        for (const auto& site : sites)
+            if (memcmp(image + site.rva, site.code, sizeof(site.code) - 1)) return false;
+
+        // Prepare every site before writing. Two branches share a page, so
+        // restore permissions in reverse order even if preparation fails.
+        DWORD protection[_countof(sites)]{};
+        size_t ready = 0;
+        for (const auto& site : sites)
+        {
+            if (!VirtualProtect(image + site.rva, 1, PAGE_EXECUTE_READWRITE, &protection[ready])) break;
+            ++ready;
+        }
+        const bool success = ready == _countof(sites);
+        if (success)
+            for (const auto& site : sites)
+            {
+                image[site.rva] = 0xeb; // Unconditional short jump, same destination.
+                FlushInstructionCache(GetCurrentProcess(), image + site.rva, 1);
+            }
+        while (ready)
+        {
+            --ready;
+            DWORD ignored;
+            VirtualProtect(image + sites[ready].rva, 1, protection[ready], &ignored);
+        }
+        return success;
+    }
+
     HRSRC WINAPI FindDialogResource(HMODULE module, LPCSTR name, LPCSTR type)
     {
         const HRSRC resource = originalFindResource(module, name, type);
@@ -140,9 +179,14 @@ bool Install(TabOrder::Batch& order)
     if (dialogIdSlot == TLS_OUT_OF_INDEXES) return false;
     tabOrder = &order;
 
-    if (InstallHooks()) return true;
-    Shutdown();
-    return false;
+    if (!InstallHooks())
+    {
+        Shutdown();
+        return false;
+    }
+    if (!HideRoomCounts(reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr))))
+        OutputDebugStringA("fkSettings: Could not hide TCP room counts.\n");
+    return true;
 }
 
 void Shutdown()

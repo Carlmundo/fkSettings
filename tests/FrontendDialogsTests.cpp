@@ -3,6 +3,7 @@ typedef struct IUnknown IUnknown;
 #include <windows.h>
 #include <commctrl.h>
 #include <mmsystem.h>
+#include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 #include <stdexcept>
@@ -71,6 +72,95 @@ static HWND CreatePage(int id, HWND parent, int nestedId)
     const HRSRC resource = FindResourceA(resources, MAKEINTRESOURCEA(id), MAKEINTRESOURCEA(5));
     const auto layout = static_cast<LPCDLGTEMPLATEA>(LockResource(LoadResource(resources, resource)));
     return layout ? CreateDialogIndirectParamA(resources, layout, parent, PageProc, nestedId) : nullptr;
+}
+
+// Exercise the native room tree in a private image without starting the game.
+// Supply the two missing SendMessage imports and rebase the CRT format strings.
+static BYTE* roomImage;
+static int __cdecl FormatRoom(char* output, DWORD format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int length = vsprintf_s(output, 40, reinterpret_cast<char*>(roomImage + (format - 0x400000)), args);
+    va_end(args);
+    return length;
+}
+
+static void RoomLabelTests(HWND parent, const char* path)
+{
+    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(file != INVALID_HANDLE_VALUE, "open frontend image");
+    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr);
+    Check(mapping != nullptr, "map frontend image");
+    roomImage = static_cast<BYTE*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    Check(Hooks::FrontendHeaders(roomImage, 0x118f90) != nullptr, "supported frontend image");
+    auto patch = [](BYTE* address, const auto& value) {
+        DWORD previous, ignored;
+        Check(VirtualProtect(address, sizeof(value), PAGE_EXECUTE_READWRITE, &previous) != FALSE, "prepare fixture");
+        memcpy(address, &value, sizeof(value));
+        FlushInstructionCache(GetCurrentProcess(), address, sizeof(value));
+        VirtualProtect(address, sizeof(value), previous, &ignored);
+    };
+    const BYTE last = roomImage[0x700b8];
+    patch(roomImage + 0x700b8, BYTE(0x90));
+    Check(!FD::HideRoomCounts(roomImage) && roomImage[0x6c1d2] == 0x75, "reject a partial room patch");
+    patch(roomImage + 0x700b8, last);
+    Check(FD::HideRoomCounts(roomImage), "hide room counts");
+    Check(roomImage[0x700b8] == 0xeb && roomImage[0x700b9] == 0x47, "keep the full name on entry");
+    static auto send = SendMessageA;
+    patch(roomImage + 0x94ab7, &send);
+    patch(roomImage + 0x94a63, &send);
+    auto format = roomImage + 0x96600;
+    Check(MH_CreateHook(format, reinterpret_cast<void*>(FormatRoom), nullptr) == MH_OK &&
+        MH_EnableHook(format) == MH_OK, "supply mapped format routine");
+
+    HWND page = CreatePage(223, parent);
+    HWND tree = GetDlgItem(page, 1244);
+    Check(page && tree, "create real room directory");
+    alignas(DWORD) BYTE dialog[0x570]{};
+    BYTE* object = dialog + 0x33c;
+    memcpy(object + 0x1c, &tree, sizeof(tree));
+    object[0x3c] = 1; // Show flag icons.
+    using Add = int (__thiscall*)(void*, DWORD, const char*, const BYTE*, DWORD);
+    using Notify = void (__thiscall*)(void*, const DWORD*);
+    const auto add = reinterpret_cast<Add>(roomImage + 0x6c085);
+    const auto notify = reinterpret_cast<Notify>(roomImage + 0x6f861);
+    BYTE tag[50] = { 0x17, 0x17, 0x17, 0x17, 1, 1, 1, 2, 1, 49, 49, 1, 1, 1 };
+    auto checkRow = [&](const char* name, DWORD group) {
+        TreeView_DeleteAllItems(tree);
+        Check(!add(object, group, name, tag, 10), "insert native row");
+        char text[64]{};
+        TVITEMA item{};
+        item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_PARAM;
+        item.hItem = TreeView_GetRoot(tree);
+        item.pszText = text;
+        item.cchTextMax = sizeof(text);
+        auto verify = [&]() {
+            Check(SendMessageA(tree, TVM_GETITEMA, 0, reinterpret_cast<LPARAM>(&item)) &&
+                !strcmp(text, name) && item.lParam == 10 && (group || item.iImage == 43), "keep name, ID and flag");
+        };
+        verify();
+        if (group) return;
+        for (DWORD type : { 33u, 7u, 7u, 33u })
+        {
+            const DWORD event[] = { type, 10, 11 };
+            notify(dialog, event);
+            verify();
+        }
+    };
+    checkRow("Lobby", 0);
+    tag[13] = 5;
+    checkRow("League [UK]", 0);
+    checkRow("League [ 3 ]", 0);
+    tag[11] = 4;
+    object[0x40] = 10;
+    checkRow("Game [ 3 ]", 10);
+    DestroyWindow(page);
+    Check(MH_RemoveHook(format) == MH_OK, "release format fixture");
+    UnmapViewOfFile(roomImage);
+    roomImage = nullptr;
+    CloseHandle(mapping);
+    CloseHandle(file);
 }
 
 static DWORD WINAPI LookupOnWorker(void*)
@@ -285,12 +375,13 @@ int main(int argc, char** argv)
         LookupTests(parent);
         ScalingTests(parent);
         StatisticsTests(parent);
+        RoomLabelTests(parent, argv[1]);
         Check(acquired == released, "all video dialog measurements released their DC");
         DestroyWindow(parent);
         Check(MH_Uninitialize() == MH_OK, "restore native dialog and text APIs");
         FD::Shutdown();
         FreeLibrary(resources);
-        puts("PASS: nested and cross-thread dialog lookups, hook rollback, menu and music scaling, localized video options, command forwarding, soundbank selection, DC cleanup and statistics text");
+        puts("PASS: room labels, nested and cross-thread dialog lookups, hook rollback, menu and music scaling, localized video options, command forwarding, soundbank selection, DC cleanup and statistics text");
         return 0;
     }
     catch (const std::exception& error)
