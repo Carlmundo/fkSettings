@@ -55,7 +55,7 @@ namespace ExtendedOptions
         std::wstring hintInstantMines;
         std::wstring strHerd;
         std::wstring hintHerd;
-        // All four derived herd captions use hintHerd.
+        // All four weapon names share hintHerd.
         std::wstring strHerdDynamite;
         std::wstring strHerdMine;
         std::wstring strHerdMingVase;
@@ -210,7 +210,7 @@ namespace ExtendedOptions
             strings.hintAquaSheep = L"Upgrades any of your Super Sheep into AQUA SHEEP, which can swim as well as fly.";
             strings.strInstantMines = L"Instant Mines";
             strings.hintInstantMines = L"\nAll mines will detonate instantly, even those dropped by the player.";
-            strings.strHerd = L"Herd weapon";
+            strings.strHerd = L"Herd weapons";
             strings.hintHerd = L"\nLaunch multiple of the same weapon.";
             strings.strDisableBackflip = L"Disable Backflip";
             strings.hintDisableBackflip = L"\nBackflips are no longer possible.";
@@ -699,10 +699,11 @@ namespace ExtendedOptions
             break;
 
         }
-        strings.strHerdDynamite = strings.strHerd + L": " + OptionResourceString(resourceModule, 4915);
-        strings.strHerdMine = strings.strHerd + L": " + OptionResourceString(resourceModule, 4916);
-        strings.strHerdMingVase = strings.strHerd + L": " + OptionResourceString(resourceModule, 4917);
-        strings.strHerdSheep = strings.strHerd + L": " + OptionResourceString(resourceModule, 4930);
+        strings.strHerd += L":";
+        strings.strHerdDynamite = OptionResourceString(resourceModule, 4915);
+        strings.strHerdMine = OptionResourceString(resourceModule, 4916);
+        strings.strHerdMingVase = OptionResourceString(resourceModule, 4917);
+        strings.strHerdSheep = OptionResourceString(resourceModule, 4930);
         return strings;
     }
 }

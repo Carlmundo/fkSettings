@@ -42,19 +42,15 @@ static void LanguageTests(const char* path)
         { EO::OptionIndex::HerdDynamite, 4915 }, { EO::OptionIndex::HerdMine, 4916 },
         { EO::OptionIndex::HerdMingVase, 4917 }, { EO::OptionIndex::HerdSheep, 4930 }
     };
-    std::wstring weaponNames[EO::OptionCount];
     EO::SetLanguage("en");
     std::array<std::wstring, EO::OptionCount> english;
     for (const auto& option : EO::Options) english[EO::ToIndex(option.index)] = *option.label;
-    const auto englishHerdPrefix = EO::strings.strHerd;
     const auto englishGroupTitle = EO::strings.strExtendedOptions;
     for (const auto& entry : herdIds)
     {
         wchar_t text[256]{};
         Check(LoadStringW(module, entry.second, text, 256) != 0, "requested native weapon string exists");
-        const size_t index = EO::ToIndex(entry.first);
-        weaponNames[index] = text;
-        english[index] = englishHerdPrefix + L": " + text;
+        english[EO::ToIndex(entry.first)] = text;
     }
     // Hints are editable translations; the fallback checks below must preserve
     // the current wording rather than require the older generated sentence.
@@ -74,7 +70,7 @@ static void LanguageTests(const char* path)
             Check(*option.hint == englishHints[EO::ToIndex(option.index)], "English fallback preserves customized hints");
         }
         Check(EO::strings.strExtendedOptions == englishGroupTitle, "English fallback preserves customized group title");
-        Check(EO::strings.strHerd == englishHerdPrefix, "English fallback preserves edited herd prefix");
+        Check(EO::strings.strHerd == L"Herd weapons:", "English fallback uses the plural herd heading");
     }
     struct ExpectedTranslation
     {
@@ -88,7 +84,7 @@ static void LanguageTests(const char* path)
         { "cs", L"Vodn\u00ed ovce", L"St\u00e1do zbran\u00ed", L"Roz\u0161\u00ed\u0159en\u00e1 nastaven\u00ed", true },
         { "pt-br", L"Ovelha Aqu\u00e1tica", L"Manada de armas", L"Op\u00e7\u00f5es Avan\u00e7adas", true },
         { "nl", L"Waterschaap", L"Kudde", L"Uitgebreide opties", false },
-        { "en", L"Aqua Sheep", L"Herd weapon", englishGroupTitle.c_str(), true },
+        { "en", L"Aqua Sheep", L"Herd weapons", englishGroupTitle.c_str(), true },
         { "fr", L"Mouton aquatique", L"Troupeau", L"Options de jeu \u00e9tendues", false },
         { "de", L"Aquaschaf", L"Herde", L"Erweiterte Spieloptionen", false },
         { "is", L"Vatnakind", L"Vopnahj\u00f6r\u00f0", L"Aukastillingar", true },
@@ -124,7 +120,7 @@ static void LanguageTests(const char* path)
         for (const auto& entry : fortTranslations)
             if (strcmp(code, entry.first) == 0)
                 Check(EO::strings.strFortMode == entry.second, "Fort Mode is translated in every supported language");
-        Check(EO::strings.strAquaSheep == expected->aquaSheep && EO::strings.strHerd == expected->herd &&
+        Check(EO::strings.strAquaSheep == expected->aquaSheep && EO::strings.strHerd == std::wstring(expected->herd) + L":" &&
             EO::strings.strExtendedOptions == expected->title,
             "language selection preserves Unicode and translated group titles");
         for (const auto& option : EO::Options)
@@ -134,8 +130,8 @@ static void LanguageTests(const char* path)
                 "translated hints are populated and unmapped hints retain blank placeholders");
         }
         for (const auto& entry : herdIds)
-            Check(*EO::FindOption(EO::ToIndex(entry.first))->label == EO::strings.strHerd + L": " + weaponNames[EO::ToIndex(entry.first)],
-                "every language composes herd captions with its translated GAME_HERD prefix and native weapon names");
+            Check(*EO::FindOption(EO::ToIndex(entry.first))->label == english[EO::ToIndex(entry.first)],
+                "herd checkboxes show only the native weapon names in every language");
     }
     for (const auto& entry : herdIds)
         Check(EO::FindOption(EO::ToIndex(entry.first))->hint == &EO::strings.hintHerd,
@@ -145,7 +141,7 @@ static void LanguageTests(const char* path)
     EO::languageResources = previousResources;
     FreeLibrary(module);
     Check(*EO::FindOption(EO::ToIndex(EO::OptionIndex::HerdSheep))->label == english[EO::ToIndex(EO::OptionIndex::HerdSheep)],
-        "composed labels own their text after resource module unloads");
+        "weapon labels own their text after resource module unloads");
     EO::SetLanguage("fr");
     Check(EO::strings.strCrateRate == L"Taux de caisses", "preserve customized French crate rate label");
     EO::SetLanguage("pt");
@@ -515,7 +511,7 @@ static void EditorTests(const char* path)
     SendMessageW(hoveredGod, WM_MOUSELEAVE, 0, 0);
     Check(scrollTotal.cx == native.right && scrollTotal.cy > native.bottom, "extend native scroll height without changing width");
     const int expectedOffsets[] = { 0, 11, 22, 33, 64, 75, 86, 97, 108, 119, 130, 141, 152, 163, 174,
-        0, 11, 22, 53, 84, 95, 106, 117, 128, 139, 150, 161, 172 };
+        0, 11, 22, 53, 84, 95, 106, 128, 139, 150, 161, 172, 183 };
     const int expectedGaps[] = { 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
         0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2 };
     RECT firstCheckbox{}, secondCheckbox{}, firstSliderLabel{}, secondSliderLabel{};
@@ -528,10 +524,15 @@ static void EditorTests(const char* path)
     Check(sameSpacing(secondCheckbox.top - firstCheckbox.top, nextNativeCheckbox.top - nativeCheckbox.top),
         "checkbox pitch matches original controls");
     RECT instantMines{}, herdDynamite{}, rapidPlay{}, fortMode{}, terrain{}, suicideBomber{}, aquaSheep{}, herdSheep{}, backflip{};
-    GetWindowRect(editor->controls[20], &instantMines);
-    GetWindowRect(editor->controls[21], &herdDynamite);
-    Check(sameSpacing(herdDynamite.top - instantMines.top, checkboxPitch),
-        "Aqua Sheep and Instant Mines precede herd weapons without an extra gap");
+    const HWND herdHeading = editor->labels[EO::ToIndex(EO::OptionIndex::HerdDynamite)];
+    RECT headingBounds{};
+    GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::InstantMines)], &instantMines);
+    GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::HerdDynamite)], &herdDynamite);
+    Check(GetWindowRect(herdHeading, &headingBounds) && headingBounds.left == herdDynamite.left &&
+        headingBounds.top >= instantMines.bottom && headingBounds.bottom <= herdDynamite.top &&
+        sameSpacing(headingBounds.bottom - instantMines.bottom, checkboxPitch) &&
+        sameSpacing(herdDynamite.bottom - headingBounds.bottom, checkboxPitch),
+        "herd heading occupies one row between Instant Mines and Dynamite");
     GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::RapidPlay)], &rapidPlay);
     GetWindowRect(editor->controls[EO::ToIndex(EO::OptionIndex::FortMode)], &fortMode);
     Check(sameSpacing(fortMode.top - rapidPlay.top, checkboxPitch), "Fort Mode immediately follows Rapid Play");
@@ -550,17 +551,24 @@ static void EditorTests(const char* path)
     Check(sameSpacing(secondSliderLabel.top - firstSliderLabel.top, nativeSecondSliderLabel.top - nativeFirstSliderLabel.top),
         "successive slider rows match original spacing");
     size_t extendedGroupCount = 0;
+    size_t herdHeadingCount = 0;
     for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
     {
         if (GetDlgCtrlID(child) < EO::FirstCheckId - 10) continue;
         wchar_t type[64]{}, text[100]{};
         GetClassNameW(child, type, 64);
         GetWindowTextW(child, text, 100);
-        Check(wcscmp(text, L"Herd weapons") != 0, "Herd weapons label removed");
+        if (wcscmp(text, L"Herd weapons:") == 0)
+        {
+            ++herdHeadingCount;
+            Check(child == herdHeading && _wcsicmp(type, L"STATIC") == 0 &&
+                !(GetWindowLongPtrW(child, GWL_STYLE) & WS_TABSTOP), "herd heading is a passive label");
+        }
         if (_wcsicmp(type, L"BUTTON") == 0 && (GetWindowLongPtrW(child, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX)
             ++extendedGroupCount;
     }
     Check(extendedGroupCount == 1, "Extended Options has only the main group box");
+    Check(herdHeadingCount == 1, "the four herd options share one heading");
     Check((GetWindowLongPtrW(editor->controls[EO::ToIndex(EO::OptionIndex::LowGravity)], GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX &&
         !editor->labels[EO::ToIndex(EO::OptionIndex::LowGravity)] && !editor->readouts[EO::ToIndex(EO::OptionIndex::LowGravity)], "Low Gravity is a checkbox without slider label or readout");
     for (size_t i = 0; i < EO::OptionCount; ++i)
@@ -689,9 +697,9 @@ static void EditorTests(const char* path)
                 SendMessageW(label, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
                 SendMessageW(label, WM_SETCURSOR, reinterpret_cast<WPARAM>(label), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
                 Check(EO::WindowText(hintBox) == L"Native background hint",
-                    "slider caption and readout do not display option hints");
+                    "static labels and readouts do not display option hints");
                 DWORD_PTR reference = 0;
-                Check(!GetWindowSubclass(label, EO::HintProc, 1, &reference), "static slider text has no hint handler");
+                Check(!GetWindowSubclass(label, EO::HintProc, 1, &reference), "static text has no hint handler");
             }
     }
     SetWindowTextW(hintBox, L"Native background hint");
@@ -729,6 +737,7 @@ static void EditorTests(const char* path)
         wchar_t text[150]{};
         GetWindowTextW(editor->group, text, 150);
         Check(text == EO::strings.strExtendedOptions, "language updates attached group title");
+        Check(EO::WindowText(herdHeading) == EO::strings.strHerd, "language updates the shared herd heading");
         for (const auto& option : EO::Options)
         {
             const size_t index = EO::ToIndex(option.index);

@@ -35,11 +35,14 @@ namespace
         int column = 0;
         UINT maximumStringId = 0;
         int blankLines = 0;
+        const std::wstring* heading = nullptr;
         bool IsSlider() const { return maximum > 1; }
+        const std::wstring* StaticLabel() const { return IsSlider() ? label : heading; }
     };
     // Flow down the left column, then the right. Sliders use two logical rows
-    // plus padding to match the native 31-DLU slider pitch. Blank lines use
-    // half a checkbox row. blankLines counts preceding gaps in each column.
+    // plus padding to match the native 31-DLU slider pitch. A heading adds
+    // one row above its checkbox without consuming an option index.
+    // blankLines counts preceding half-row gaps in each column.
     // This array sets visual/tab order. Each descriptor carries its fixed byte
     // index so moving it or changing its label cannot move the stored value.
     constexpr Option Options[OptionCount] = {
@@ -65,7 +68,7 @@ namespace
         { OptionIndex::SuicideBomber, &strings.strSuicideBomber, &strings.hintSuicideBomber, 1, 6, 0, 1, 0, 1 },
         { OptionIndex::AquaSheep, &strings.strAquaSheep, &strings.hintAquaSheep, 1, 7, 0, 1, 0, 1 },
         { OptionIndex::InstantMines, &strings.strInstantMines, &strings.hintInstantMines, 1, 8, 0, 1, 0, 1 },
-        { OptionIndex::HerdDynamite, &strings.strHerdDynamite, &strings.hintHerd, 1, 9, 0, 1, 0, 1 },
+        { OptionIndex::HerdDynamite, &strings.strHerdDynamite, &strings.hintHerd, 1, 9, 0, 1, 0, 1, &strings.strHerd },
         { OptionIndex::HerdMine, &strings.strHerdMine, &strings.hintHerd, 1, 10, 0, 1, 0, 1 },
         { OptionIndex::HerdMingVase, &strings.strHerdMingVase, &strings.hintHerd, 1, 11, 0, 1, 0, 1 },
         { OptionIndex::HerdSheep, &strings.strHerdSheep, &strings.hintHerd, 1, 12, 0, 1, 0, 1 },
@@ -473,30 +476,45 @@ namespace
         editor->group = create(L"BUTTON", strings.strExtendedOptions.c_str(), BS_GROUPBOX, FirstCheckId - 1,
             RECT{ 8, 476, 383, GroupBottom }, 0, 0, 2);
         bool success = editor->group && SetWindowSubclass(editor->group, GroupProc, 1, 0) != FALSE;
-        std::array<int, 2> sliderSpacing{};
+        std::array<int, 2> extraSpacing{};
         for (size_t position = 0; position < OptionCount && success; ++position)
         {
             const auto& option = layout[position];
             const size_t i = ToIndex(option.index);
-            const int y = FirstRowTop + option.row * RowHeight + sliderSpacing[option.column];
+            int y = FirstRowTop + option.row * RowHeight + extraSpacing[option.column];
             const int x = option.column == 0 ? 14 : 205;
             const int id = FirstCheckId + static_cast<int>(i);
+            if (const auto* caption = option.StaticLabel())
+            {
+                // Align a heading to the bottom of a checkbox so it sits closer to its list.
+                const int top = option.heading ? y + CheckboxHeight - LabelHeight : y;
+                editor->labels[i] = create(L"STATIC", caption->c_str(), SS_LEFT, id + 100,
+                    RECT{ x, top, x + 171, top + LabelHeight }, 0, option.blankLines);
+                if (!editor->labels[i])
+                {
+                    success = false;
+                    break;
+                }
+            }
+            if (option.heading)
+            {
+                y += RowHeight;
+                extraSpacing[option.column] += RowHeight;
+            }
             if (option.IsSlider())
             {
-                editor->labels[i] = create(L"STATIC", option.label->c_str(), SS_LEFT, FirstCheckId + 100 + static_cast<int>(i),
-                    RECT{ x, y, x + 171, y + LabelHeight }, 0, option.blankLines);
                 editor->controls[i] = create(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_AUTOTICKS | TBS_TOP | sliderBorder, id,
                     RECT{ x, y + SliderTop, x + 100, y + SliderTop + SliderHeight }, sliderBorderEx, option.blankLines);
                 editor->readouts[i] = create(L"STATIC", L"", SS_LEFT, FirstCheckId + 200 + static_cast<int>(i),
                     RECT{ x + 104, y + SliderReadoutTop, x + 171, y + SliderReadoutTop + LabelHeight }, 0, option.blankLines);
-                success = editor->labels[i] && editor->controls[i] && editor->readouts[i];
+                success = editor->controls[i] && editor->readouts[i];
                 if (success)
                 {
                     SendMessageW(editor->controls[i], TBM_SETRANGE, TRUE, MAKELPARAM(0, option.maximum));
                     SendMessageW(editor->controls[i], TBM_SETTICFREQ, 10, 0);
                     SendMessageW(editor->controls[i], TBM_SETPAGESIZE, 0, 10);
                 }
-                sliderSpacing[option.column] += SliderExtraHeight;
+                extraSpacing[option.column] += SliderExtraHeight;
             }
             else
             {
@@ -671,7 +689,10 @@ void SetLanguage(const std::string& language)
             for (const auto& option : Options)
             {
                 const size_t index = ToIndex(option.index);
-                SetWindowTextW(option.IsSlider() ? editor->labels[index] : editor->controls[index], option.label->c_str());
+                if (const auto* caption = option.StaticLabel())
+                    SetWindowTextW(editor->labels[index], caption->c_str());
+                if (!option.IsSlider())
+                    SetWindowTextW(editor->controls[index], option.label->c_str());
             }
             if (editor->hoveredControl && editor->activeHint)
                 ShowHint(*editor, editor->hoveredControl, *editor->activeHint);
