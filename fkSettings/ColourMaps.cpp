@@ -531,7 +531,7 @@ namespace
         NativeVoid deferredGo = nullptr;
         std::shared_ptr<const Map> startMap;
         MapIdentity startIdentity{};
-        bool preparedGo = false;
+        bool preparedGo = false, nativeGoSent = false;
         std::vector<BYTE> pendingGo;
         DWORD goStarted = 0;
         struct Control
@@ -596,7 +596,8 @@ namespace
     {
         ClearCompletedRound(); network.leavingForMatch = false;
         StopNetworkTimer(); network.checks.clear(); network.controls.clear(); network.pendingGo.clear(); network.failed = true;
-        network.deferredGo = nullptr; network.deferredGoObject = nullptr; network.startMap.reset(); network.preparedGo = false;
+        network.deferredGo = nullptr; network.deferredGoObject = nullptr; network.startMap.reset(); network.preparedGo = false; network.nativeGoSent = false;
+        if (OnlineAlliances::Callbacks().goState) OnlineAlliances::Callbacks().goState(false);
     }
     bool QueuedGo()
     {
@@ -790,12 +791,26 @@ namespace
     {
         // Native first-match/results Go both use timer 8 for their 30 s timeout.
         // A cancelled native start must never be sent later by our queue.
-        if (message == WM_TIMER && wparam == 8 && network.window == window && (!network.pendingGo.empty() || !network.controls.empty())) CancelNetworkQueues();
+        if (message == WM_TIMER && wparam == 8 && network.window == window)
+        {
+            if (!network.pendingGo.empty() || !network.controls.empty()) CancelNetworkQueues();
+            else if (OnlineAlliances::Callbacks().goState) OnlineAlliances::Callbacks().goState(false);
+        }
+        if (message == WM_ENABLE && wparam != FALSE && network.window == window &&
+            !network.deferredGo && network.pendingGo.empty() && !QueuedGo() && !network.leavingForMatch)
+        {
+            if (OnlineAlliances::Callbacks().goState) OnlineAlliances::Callbacks().goState(false);
+        }
         if (message == WM_NCDESTROY)
         {
             // Native startup can destroy the lobby while its MFC controls are
             // detaching. Do not send layout/paint messages into that teardown.
-            if (network.window == window) ResetNetwork(network.leavingForMatch);
+            if (network.window == window)
+            {
+                if (!network.leavingForMatch && OnlineAlliances::Callbacks().goState)
+                    OnlineAlliances::Callbacks().goState(false);
+                ResetNetwork(network.leavingForMatch);
+            }
             RemoveWindowSubclass(window, NetworkWindowProc, id);
         }
         return DefSubclassProc(window, message, wparam, lparam);
@@ -1210,6 +1225,7 @@ namespace
             memcpy(&network.source, image + 0x1892ac, 4);
             QueueMap(0, true, true);
             network.deferredGoObject = object; network.deferredGo = handler;
+            if (OnlineAlliances::Callbacks().goState) OnlineAlliances::Callbacks().goState(true);
             Trace("Go waiting for map", network.startIdentity.revision, network.startIdentity.size);
             StartNetworkTimer();
         }
@@ -1313,13 +1329,16 @@ namespace
             // Native Go disables all frontend windows and starts its 30 s
             // timer. Enter it only after the installed maps are confirmed.
             const auto handler = network.deferredGo; void* object = network.deferredGoObject;
-            network.deferredGo = nullptr; network.deferredGoObject = nullptr; network.preparedGo = true;
+            network.deferredGo = nullptr; network.deferredGoObject = nullptr; network.preparedGo = true; network.nativeGoSent = false;
             network.goStarted = GetTickCount();
             network.roundMap.reset(new Map(*network.startMap)); network.round = network.startIdentity;
             Trace("native Go enter", network.round.revision, network.round.crc);
             handler(object);
             Trace("native Go returned", network.round.revision, network.round.crc);
-            network.preparedGo = false; network.startMap.reset();
+            const bool goSent = network.nativeGoSent;
+            network.preparedGo = false; network.nativeGoSent = false; network.startMap.reset();
+            if (!goSent && !network.leavingForMatch && OnlineAlliances::Callbacks().goState)
+                OnlineAlliances::Callbacks().goState(false);
             if (network.checks.empty() && network.pendingGo.empty() && network.controls.empty()) StopNetworkTimer();
             return;
         }
@@ -1539,6 +1558,7 @@ namespace
             { network.transport = object; network.source = source; network.send = send; }
             if (broadcast && type == 27 && length == 8)
             {
+                network.nativeGoSent = true;
                 network.hosting = true; network.joining = false;
                 network.failed = false;
                 network.acknowledgements = {};

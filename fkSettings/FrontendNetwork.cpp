@@ -58,6 +58,10 @@ namespace
     }
     void SendAllPacket(void* object, uint32_t source, const void* packet, uint32_t length)
     {
+        uint32_t type = 0;
+        if (packet && length >= sizeof(type)) memcpy(&type, packet, sizeof(type));
+        if (type == 27 && OnlineAlliances::Callbacks().goState)
+            OnlineAlliances::Callbacks().goState(true);
         std::vector<BYTE> alliances;
         if (OnlineAlliances::Callbacks().extend && OnlineAlliances::Callbacks().extend(packet, length, alliances))
         { packet = alliances.data(); length = static_cast<uint32_t>(alliances.size()); }

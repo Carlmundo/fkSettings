@@ -23,6 +23,7 @@ namespace OnlineAlliances
         void (*launchComplete)(bool) = nullptr;
         void (*shuffle)(void*, const void*) = nullptr;
         bool (*canRunEngine)() = nullptr;
+        void (*goState)(bool) = nullptr;
     };
     inline Integration& Callbacks() { static Integration callbacks; return callbacks; }
     bool Install();

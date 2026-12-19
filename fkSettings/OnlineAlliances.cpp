@@ -20,8 +20,11 @@ namespace
     constexpr size_t GameRva = 0x1a7698, LocalIdRva = 0x1892ac, TransportRva = 0x176a40;
     constexpr size_t HostTreeOffset = 0x548, JoinTreeOffset = 0x3648;
     constexpr uint32_t StateType = 0x464b4131, ChangeType = 0x464b4132, Protocol = 1;
+    constexpr DWORD StartLockTimeout = 31000, ClientClickInterval = 100, ClientPendingTimeout = 500;
     constexpr UINT RefreshMessage = WM_APP + 0x4a1;
     constexpr wchar_t TreeProperty[] = L"fkSettings.OnlineAlliances";
+    using Clock = DWORD (WINAPI*)();
+    Clock nowTick = GetTickCount;
     BYTE* image = nullptr;
 
 #pragma pack(push, 1)
@@ -42,8 +45,10 @@ namespace
     struct Team { std::string name; BYTE colour; uint32_t owner; };
     struct Session
     {
-        bool hosting = false, locked = false, launchAttempted = false, launchReady = false;
+        bool hosting = false, locked = false, starting = false, launchAttempted = false, launchReady = false;
+        bool hasLastRequest = false, requestPending = false;
         uint32_t host = 0, revision = 0;
+        DWORD startingAt = 0, lastRequest = 0;
         void* lobby = nullptr;
         BYTE* tree = nullptr;
         std::vector<Team> teams;
@@ -180,11 +185,27 @@ namespace
         return true;
     }
 
+    bool Frozen()
+    {
+        if (session.locked) return true;
+        if (!session.starting) return false;
+        if (nowTick() - session.startingAt >= StartLockTimeout)
+        {
+            session.starting = false;
+            return false;
+        }
+        return true;
+    }
+    void SetStarting(bool active)
+    {
+        if (active) { session.starting = true; session.startingAt = nowTick(); }
+        else session.starting = false;
+    }
     void RefreshTree();
     void AttachTree();
     bool Change(uint32_t sender, const char* name, int direction)
     {
-        if (!session.hosting || session.locked || !sender || (direction != 1 && direction != -1)) return false;
+        if (!session.hosting || Frozen() || !sender || (direction != 1 && direction != -1)) return false;
         SyncHost();
         if (session.teams.empty()) return false;
         const auto team = std::find_if(session.teams.begin(), session.teams.end(), [&](const Team& item) { return item.name == name; });
@@ -197,12 +218,16 @@ namespace
     void Click(const char* name, int direction)
     {
         if (session.hosting) { Change(LocalId(), name, direction); return; }
-        if (!Callbacks().sendToHost || !session.host || session.locked || !LocalId()) return;
+        if (!Callbacks().sendToHost || !session.host || Frozen() || !LocalId()) return;
         const auto team = std::find_if(session.teams.begin(), session.teams.end(), [&](const Team& item) { return item.name == name; });
         if (team == session.teams.end() || team->owner != LocalId()) return;
+        const DWORD now = nowTick();
+        if (session.requestPending && now - session.lastRequest < ClientPendingTimeout) return;
+        if (session.hasLastRequest && now - session.lastRequest < ClientClickInterval) return;
         ChangePacket packet{};
         packet.type = ChangeType; packet.version = Protocol; packet.direction = static_cast<signed char>(direction);
         strcpy_s(packet.name, sizeof(packet.name), name);
+        session.lastRequest = now; session.hasLastRequest = true; session.requestPending = true;
         Callbacks().sendToHost(image + TransportRva, LocalId(), session.host, &packet, sizeof(packet));
     }
     bool UpdateImages(TreeImages& tree)
@@ -277,7 +302,7 @@ namespace
                 for (int slot = 0; slot < 6; ++slot)
                     if (*reinterpret_cast<HTREEITEM*>(tree->tree + 0x90 + slot * 4) == hit.hItem)
                     {
-                        if (message != WM_LBUTTONUP && message != WM_RBUTTONUP)
+                        if (message != WM_LBUTTONUP && message != WM_RBUTTONUP && IsWindowEnabled(window))
                         {
                             const char* name = reinterpret_cast<const char*>(tree->tree + 0x40e + slot * 0x108);
                             if (memchr(name, 0, 17)) { SetFocus(window); Click(name, right ? -1 : 1); }
@@ -303,7 +328,7 @@ namespace
         {
             tree->posted = false;
             if (session.tree == tree->tree)
-            { const bool changed = session.hosting && SyncHost(); PaintTree(*tree); if (changed) BroadcastState(); }
+            { const bool changed = session.hosting && !Frozen() && SyncHost(); PaintTree(*tree); if (changed) BroadcastState(); }
             return 0;
         }
         const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
@@ -340,11 +365,12 @@ namespace
             if (hosting) SyncHost();
             AttachTree();
         }
+        else { session.starting = false; session.launchAttempted = session.launchReady = false; }
     }
     void TreeChanged(void* tree)
     {
         if (tree != session.tree) return;
-        const bool changed = session.hosting && SyncHost();
+        const bool changed = session.hosting && !Frozen() && SyncHost();
         AttachTree();
         if (changed) BroadcastState();
     }
@@ -352,18 +378,22 @@ namespace
     {
         if (!Valid(state) || !session.host || sender != session.host || session.hosting ||
             (session.revision && static_cast<int32_t>(state.revision - session.revision) < 0)) return false;
+        const bool advanced = state.revision != session.revision;
         session.teams.clear();
         for (size_t index = 0; index < state.count; ++index)
             session.teams.push_back({ state.teams[index].name, state.teams[index].colour, state.teams[index].owner });
-        session.revision = state.revision; RefreshTree();
+        session.revision = state.revision;
+        if (advanced) session.requestPending = false;
+        RefreshTree();
         return true;
     }
     bool Extend(const void* packet, uint32_t length, std::vector<BYTE>& extended)
     {
         const uint32_t type = PacketType(packet, length), native = NativeSize(type);
         if (!session.hosting || !native || (length != native && (type == 11 || length != native + 112))) return false;
-        SyncHost();
-        const State state = CurrentState();
+        const bool frozenStart = type == 14 && session.locked && session.launchReady && Valid(session.round);
+        if (!frozenStart) SyncHost();
+        const State state = frozenStart ? session.round : CurrentState();
         if (!Valid(state)) return false;
         const BYTE* bytes = static_cast<const BYTE*>(packet);
         extended.assign(bytes, bytes + length);
@@ -382,6 +412,11 @@ namespace
             { StatePacket state; memcpy(&state, packet, sizeof(state)); Adopt(state.state, sender); }
             return false;
         }
+        if (type == 27 || type == 29)
+        {
+            if (host && sender == host && length >= 8 && !session.hosting) SetStarting(true);
+            return true;
+        }
         const uint32_t native = NativeSize(type);
         if (!native) return true;
         if ((!host && type != 5) || (host && sender != host) ||
@@ -396,7 +431,7 @@ namespace
         {
             session.host = host;
             if (!Adopt(state, sender)) return false;
-            session.round = state; session.locked = true;
+            session.round = state; session.locked = true; session.starting = false;
         }
         else { session.pending = state; session.pendingSender = sender; }
         return true;
@@ -438,7 +473,14 @@ namespace
         return ColoursForGame(static_cast<const BYTE*>(object), session.round, data);
     }
     void LaunchComplete(bool success)
-    { if (session.launchAttempted) { session.launchReady = success; session.locked = success; } }
+    {
+        if (session.launchAttempted)
+        {
+            session.launchReady = success;
+            session.starting = false;
+            if (success) session.locked = true;
+        }
+    }
     bool CanRunEngine() { return !session.launchAttempted || session.launchReady; }
     void Shuffle(void* object, const void* caller)
     {
@@ -467,7 +509,7 @@ namespace
         auto& hooks = Callbacks();
         hooks.extend = Extend; hooks.receive = Receive; hooks.afterLobbyUpdate = AfterLobbyUpdate; hooks.hostReceive = HostReceive;
         hooks.lobby = Lobby; hooks.treeChanged = TreeChanged; hooks.launch = Launch; hooks.launchComplete = LaunchComplete;
-        hooks.shuffle = Shuffle; hooks.canRunEngine = CanRunEngine;
+        hooks.shuffle = Shuffle; hooks.canRunEngine = CanRunEngine; hooks.goState = SetStarting;
         return true;
     }
 }

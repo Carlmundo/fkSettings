@@ -22,6 +22,8 @@ static std::vector<BYTE> onlineSent, onlineSerialized;
 static uint32_t onlineSource = 0, onlineTarget = 0, onlineNativeLength = 0;
 static bool onlineBroadcast = false;
 static int onlineReceives = 0, onlineSends = 0, onlineWriteResult = 1;
+static DWORD onlineTestTick = 1000;
+static DWORD WINAPI OnlineTestClock() { return onlineTestTick; }
 
 static void OnlineSend(void*, uint32_t source, uint32_t target, bool broadcast, const void* packet, uint32_t length)
 {
@@ -791,6 +793,9 @@ static LRESULT CALLBACK ObserveOnlineTree(HWND window, UINT message, WPARAM wpar
 }
 static void OnlineTreeTests(const char* path)
 {
+    const auto previousClock = ON::nowTick;
+    ON::nowTick = OnlineTestClock;
+    onlineTestTick = 1000;
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_TREEVIEW_CLASSES };
     Check(InitCommonControlsEx(&controls), "initialize online roster tree controls");
     HMODULE resources = LoadLibraryExA(path, nullptr, LOAD_LIBRARY_AS_DATAFILE);
@@ -872,6 +877,7 @@ static void OnlineTreeTests(const char* path)
             const HTREEITEM otherTeam = *reinterpret_cast<HTREEITEM*>(tree + 0x90);
             const POINT own = OnlineSquare(window, ownTeam), other = OnlineSquare(window, otherTeam);
             const int sends = onlineSends;
+            onlineTestTick += ON::ClientPendingTimeout;
             OnlineMouse(window, own, false);
             if (hosting)
             {
@@ -915,16 +921,28 @@ static void OnlineTreeTests(const char* path)
             "the first online team has a visible Red square on the host and joining frontend");
         const POINT square = OnlineSquare(window, lone.hItem);
         const int sends = onlineSends;
+        onlineTestTick += ON::ClientPendingTimeout;
         OnlineMouse(window, square, false);
         if (hosting) Check(ON::session.teams[0].colour == 2, "host can advance the only team's colour");
         else Check(onlineSends == sends + 1 && onlineTarget == HostId, "player can request a colour change for their only team");
+        onlineTestTick += ON::ClientPendingTimeout;
         OnlineMouse(window, square, true);
         Check(ON::session.teams[0].colour == 1 && (hosting || onlineSends == sends + 2),
             "single-team reverse clicks use the same host and ownership rules");
+        if (!hosting)
+        {
+            EnableWindow(window, FALSE);
+            onlineTestTick += ON::ClientPendingTimeout;
+            const int beforeDisabled = onlineSends;
+            OnlineMouse(window, square, false);
+            Check(onlineSends == beforeDisabled, "disabled online roster tree never sends colour requests");
+            EnableWindow(window, TRUE);
+        }
         DestroyWindow(parent); DeleteObject(previousFont);
         Check(restore.restored && ON::session.tree == nullptr, "online tree cleanup restores image list and item height");
     }
     ImageList_Destroy(sprites); FreeLibrary(resources);
+    ON::nowTick = previousClock;
 }
 
 static void OnlineGuardTests()
@@ -1038,6 +1056,187 @@ static void OnlineMapTests(const char* frontend)
     Check(DeleteFileW(land.c_str()) && RemoveDirectoryW(dataDirectory.c_str()), "clean combined map publication");
 }
 
+static bool deferredGoRejectedRan = false;
+static void __fastcall DeferredGoRejectFixture(void*, void*) { deferredGoRejectedRan = true; }
+
+static void OnlineGoLockAndThrottleTests(const char* frontend)
+{
+    const auto previousClock = ON::nowTick;
+    ON::nowTick = OnlineTestClock;
+    onlineTestTick = 10000;
+    std::vector<BYTE> hostLobby(0x5000), joinLobby(0x5000);
+    HWND window = CreateWindowExW(0, L"STATIC", L"Go lock fixture", WS_OVERLAPPED,
+        0, 0, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    Check(window != nullptr, "create Go-lock fixture window");
+    memcpy(hostLobby.data() + 28, &window, sizeof(window));
+    memcpy(joinLobby.data() + 28, &window, sizeof(window));
+    memcpy(joinLobby.data() + 0x163c, &HostId, 4);
+
+    // 1. Client click throttling: in-flight cap, minimum interval, duplicate
+    // revisions, timeout recovery, and non-owned team clicks.
+    FillOnlineGame(); LocalPlayer(HostId);
+    ON::Lobby(hostLobby.data(), true, false, true);
+    const auto initialHost = ON::session;
+    const auto initialState = ON::CurrentState();
+    ON::session = ON::Session{}; LocalPlayer(AliceId);
+    ON::Lobby(joinLobby.data(), false, false, true);
+    Check(ON::Adopt(initialState, HostId), "client adopts initial state for throttle checks");
+    int sends = onlineSends;
+    ON::Click(OnlineNames[0], 1); // Host-owned team must not send or arm throttle.
+    Check(onlineSends == sends && !ON::session.hasLastRequest && !ON::session.requestPending,
+        "clicking another player's team neither sends nor arms client click throttling");
+    for (int burst = 0; burst < 10; ++burst) ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends + 1 && ON::session.requestPending,
+        "rapid client clicking sends only one in-flight colour request");
+    const auto request = onlineSent;
+    // A duplicate state with the same revision cannot clear the in-flight lock.
+    Check(ON::Adopt(initialState, HostId) && ON::session.requestPending,
+        "duplicate host state does not clear an unconfirmed colour request");
+    // Host confirmation clears requestPending, but the minimum click interval still holds.
+    ON::State confirmed = initialState;
+    ++confirmed.revision; confirmed.teams[2].colour = 4;
+    onlineTestTick += ON::ClientClickInterval / 2;
+    Check(ON::Adopt(confirmed, HostId) && !ON::session.requestPending,
+        "newer host state clears the pending click flag");
+    ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends + 1, "minimum client click interval blocks back-to-back bursts");
+    onlineTestTick += ON::ClientClickInterval;
+    ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends + 2 && ON::session.requestPending,
+        "client can send again after host confirmation and minimum interval");
+    // Without host confirmation (lost/ignored packet), stay quiet until timeout.
+    onlineTestTick += ON::ClientPendingTimeout - 1;
+    ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends + 2, "unconfirmed client request stays suppressed before pending timeout");
+    onlineTestTick += 1;
+    ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends + 3, "client recovers after pending request timeout");
+
+    // 2. Host Go lock on generated map (Packet 27), rejection of late requests,
+    // no BroadcastState during Go, and unlock on timer 8 / WM_ENABLE / timeout.
+    const uint32_t rawMode = 0; memcpy(ON::image + 0x188b14, &rawMode, 4);
+    ON::session = initialHost; LocalPlayer(HostId);
+    CM::ResetNetwork(); CM::network.hosting = true;
+    CM::WatchNetworkWindow(hostLobby.data());
+    std::array<BYTE, 8> goPacket{}; const uint32_t goType = 27; memcpy(goPacket.data(), &goType, 4);
+    FN::SendPacketToAll(ON::image + ON::TransportRva, nullptr, HostId, goPacket.data(), static_cast<uint32_t>(goPacket.size()));
+    Check(ON::session.starting && !ON::session.locked && ON::Frozen(),
+        "broadcasting Go immediately freezes host alliances");
+    sends = onlineSends;
+    const BYTE beforeColour = ON::session.teams[2].colour;
+    const uint32_t beforeRev = ON::session.revision;
+    CM::HostReceive(hostLobby.data(), nullptr, AliceId, request.data(), static_cast<uint32_t>(request.size()));
+    ON::Click(OnlineNames[2], 1);
+    Check(onlineSends == sends && ON::session.teams[2].colour == beforeColour && ON::session.revision == beforeRev,
+        "host drops client and local colour changes without broadcasting while Go is in progress");
+    // Native 30 s Go timer 8 cancels and unlocks alliances.
+    SendMessageW(window, WM_TIMER, 8, 0);
+    Check(!ON::session.starting && !ON::Frozen(), "timer 8 Go timeout unlocks host alliances");
+    CM::HostReceive(hostLobby.data(), nullptr, AliceId, request.data(), static_cast<uint32_t>(request.size()));
+    Check(ON::session.teams[2].colour != beforeColour && onlineSends == sends + 1,
+        "host accepts colour changes again after Go cancellation");
+    // Re-lock via Go and verify WM_ENABLE(TRUE) unlocks too.
+    FN::SendPacketToAll(ON::image + ON::TransportRva, nullptr, HostId, goPacket.data(), static_cast<uint32_t>(goPacket.size()));
+    Check(ON::Frozen(), "repeated Go re-freezes host alliances");
+    SendMessageW(window, WM_ENABLE, TRUE, 0);
+    Check(!ON::session.starting && !ON::Frozen(), "re-enabling the lobby window unlocks cancelled Go");
+    // Safety fallback timeout unlocks if no cancel message arrives.
+    FN::SendPacketToAll(ON::image + ON::TransportRva, nullptr, HostId, goPacket.data(), static_cast<uint32_t>(goPacket.size()));
+    onlineTestTick += ON::StartLockTimeout - 1;
+    Check(ON::Frozen(), "start lock holds across the full native Go window");
+    onlineTestTick += 1;
+    Check(!ON::Frozen() && !ON::session.starting, "start lock auto-clears after the safety timeout");
+
+    // 3. Host Go lock during imported colour-map preflight, cancel unlock,
+    // and rejected native Go unlock.
+    wchar_t samplePath[MAX_PATH]{};
+    Check(MultiByteToWideChar(CP_ACP, 0, frontend, -1, samplePath, MAX_PATH) > 0, "resolve map path for Go-lock fixture");
+    wchar_t* filename = wcsrchr(samplePath, L'\\'); Check(filename != nullptr, "locate game directory for Go-lock fixture");
+    wcscpy_s(filename + 1, MAX_PATH - (filename + 1 - samplePath), L"Levels\\Import\\Online Worms\\01 Path to Hell.dat");
+    const std::wstring dataDirectory = CM::GameDirectory() + L"\\Data", land = dataDirectory + L"\\land.dat";
+    Check(GetFileAttributesW(dataDirectory.c_str()) == INVALID_FILE_ATTRIBUTES && CreateDirectoryW(dataDirectory.c_str(), nullptr),
+        "create isolated Data directory for map Go-lock check");
+    auto map = CM::Load(samplePath); map.relativePath = L"Online Worms\\01 Path to Hell.dat";
+    CM::selected.reset(new CM::Map(map));
+    CM::enabled = true;
+    CM::ResetNetwork(); CM::network.hosting = true;
+    ON::session = initialHost; LocalPlayer(HostId);
+    CM::BeginHostGo(hostLobby.data(), reinterpret_cast<CM::NativeVoid>(DeferredGoRejectFixture));
+    Check(ON::session.starting && ON::Frozen() && CM::network.deferredGo != nullptr,
+        "colour-map Go preflight freezes alliances before native Go runs");
+    CM::CancelNetworkQueues();
+    Check(!ON::session.starting && !ON::Frozen(), "failed colour-map check unlocks alliances");
+    // Deferred Go whose native handler rejects start without sending Packet 27 unlocks too.
+    CM::ResetNetwork(); CM::network.hosting = true;
+    CM::BeginHostGo(hostLobby.data(), reinterpret_cast<CM::NativeVoid>(DeferredGoRejectFixture));
+    Check(ON::session.starting && CM::network.deferredGo != nullptr, "deferred Go sets starting lock");
+    CM::network.checks.clear(); deferredGoRejectedRan = false;
+    CM::PumpNetworkQueues();
+    Check(deferredGoRejectedRan && !ON::session.starting && !ON::Frozen(),
+        "rejected deferred native Go without Packet 27 unlocks alliances");
+    CM::selected.reset(); CM::ResetNetwork(); CM::enabled = false;
+    Check(DeleteFileW(land.c_str()) && RemoveDirectoryW(dataDirectory.c_str()), "clean map Go-lock directory");
+
+    // 4. Packet 14 uses frozen session.round when launch is committed.
+    ON::session = initialHost; LocalPlayer(HostId);
+    ON::session.round = ON::CurrentState();
+    ON::session.locked = true; ON::session.launchReady = true;
+    ON::session.teams[0].colour = 6; // Would diverge if Extend rebuilt CurrentState().
+    const auto start = NativeOnlinePacket(14);
+    FN::SendPacketToAll(ON::image + ON::TransportRva, nullptr, HostId, start.data(), static_cast<uint32_t>(start.size()));
+    const auto frozenLaunch = onlineSent;
+    ON::State wireStart{};
+    memcpy(&wireStart, frozenLaunch.data() + frozenLaunch.size() - sizeof(wireStart), sizeof(wireStart));
+    Check(!memcmp(&wireStart, &ON::session.round, sizeof(wireStart)),
+        "committed host start packet serializes the exact frozen launch snapshot");
+
+    // 5. Joiner Go lock on Packet 27 / 29 (both transports), unlock on cancel,
+    // and permanent lock on Packet 14 that survives a later Go cancel.
+    for (uint32_t reliable : { 0u, 1u })
+    {
+        memcpy(ON::image + 0x188b14, &reliable, 4);
+        ON::session = ON::Session{}; LocalPlayer(AliceId);
+        ON::Lobby(joinLobby.data(), false, false, true);
+        Check(ON::Adopt(initialState, HostId), "joiner ready for Go-lock checks");
+        CM::ResetNetwork(); CM::network.joining = true; CM::network.host = HostId;
+        CM::WatchNetworkWindow(joinLobby.data());
+        // Non-host Packet 27 must not lock joiner alliances.
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, BobId, goPacket.data(), static_cast<uint32_t>(goPacket.size()) + reliable * 4);
+        Check(!ON::session.starting && !ON::Frozen(), "non-host Go packet cannot freeze joiner alliances");
+        // Host Packet 27 freezes joiner alliances and suppresses client clicks.
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, goPacket.data(), static_cast<uint32_t>(goPacket.size()) + reliable * 4);
+        Check(ON::session.starting && ON::Frozen(), "host Go packet freezes joiner alliances on both transports");
+        sends = onlineSends; onlineTestTick += ON::ClientPendingTimeout;
+        ON::Click(OnlineNames[2], 1);
+        Check(onlineSends == sends, "joiner cannot send colour requests after receiving Go");
+        // Prepare (29) refreshes the lock window.
+        onlineTestTick += ON::StartLockTimeout - 1000;
+        std::array<BYTE, 8> preparePacket{}; const uint32_t prepareType = 29; memcpy(preparePacket.data(), &prepareType, 4);
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, preparePacket.data(), static_cast<uint32_t>(preparePacket.size()) + reliable * 4);
+        onlineTestTick += 2000;
+        Check(ON::Frozen(), "Prepare packet refreshes the joiner Go-lock window");
+        // Timer 8 unlocks joiner if Go cancels.
+        SendMessageW(window, WM_TIMER, 8, 0);
+        Check(!ON::session.starting && !ON::Frozen(), "timer 8 unlocks joiner alliances after cancelled Go");
+        ON::Click(OnlineNames[2], 1);
+        Check(onlineSends == sends + 1, "joiner can request colour changes again after Go cancels");
+        // Packet 14 transitions to a permanent match lock that survives a later round Go cancel.
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, goPacket.data(), static_cast<uint32_t>(goPacket.size()) + reliable * 4);
+        Check(ON::session.starting && !ON::session.locked, "joiner enters starting state before Packet 14");
+        FN::ReceiveLobbyPacket(joinLobby.data(), nullptr, HostId, frozenLaunch.data(), static_cast<uint32_t>(frozenLaunch.size()) + reliable * 4);
+        Check(!ON::session.starting && ON::session.locked && ON::Frozen(),
+            "Packet 14 transitions joiner from starting lock to permanent match lock");
+        SendMessageW(window, WM_TIMER, 8, 0);
+        Check(!ON::session.starting && ON::session.locked && ON::Frozen(),
+            "post-launch permanent match lock survives a later round Go cancellation");
+    }
+
+    DestroyWindow(window);
+    CM::ResetNetwork();
+    ON::nowTick = previousClock;
+    puts("PASS: early Go-lock, cancellation recovery, frozen start snapshot and client click throttling on both transports");
+}
+
 int main(int argc, char** argv)
 {
     try
@@ -1058,7 +1257,7 @@ int main(int argc, char** argv)
         CM::originalHostReceive = reinterpret_cast<CM::NativeReceive>(OnlineReceiveNative);
         ON::Callbacks().send = OnlineSend;
         ON::Callbacks().sendToHost = OnlineSendHost;
-        OnlineModelTests(); OnlinePacketTests(); OnlineJoinSequenceTests(image); OnlineNativeClientRequests(image); OnlineLaunchTests(image); OnlineTreeTests(argv[1]); OnlineGuardTests(); OnlineMapTests(argv[1]);
+        OnlineModelTests(); OnlinePacketTests(); OnlineJoinSequenceTests(image); OnlineNativeClientRequests(image); OnlineLaunchTests(image); OnlineTreeTests(argv[1]); OnlineGuardTests(); OnlineMapTests(argv[1]); OnlineGoLockAndThrottleTests(argv[1]);
         ON::Callbacks() = {}; ON::session = ON::Session{};
         UnmapViewOfFile(image); CloseHandle(mapping); CloseHandle(file);
         puts("PASS: online ownership, colour cycling, least-used assignment, late joins, composed CPU/alliance packets, both transports and subsequent-round dispatch");
