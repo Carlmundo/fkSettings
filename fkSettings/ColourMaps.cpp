@@ -505,7 +505,7 @@ namespace
     using NativeSpawn = intptr_t (__cdecl*)(int, const char*, const char* const*, const char* const*);
     NativeSpawn originalSpawn = nullptr;
     void RefreshAll();
-    bool AttachGamePreview(HWND page, int controlId = 1262);
+    bool AttachGamePreview(HWND page, int controlId = 1262, bool alignBottom = false);
 
     constexpr uint32_t MapPacketType = 0x464b4d31; // FKM1, outside the native message range.
     constexpr uint32_t MapAckPacketType = 0x464b4d32;
@@ -857,7 +857,7 @@ namespace
         }
         return DefSubclassProc(window, message, wparam, lparam);
     }
-    void WatchNetworkWindow(void* object)
+    void WatchNetworkWindow(void* object, bool joinLobby = false)
     {
         if (!object) return;
         HWND window = *reinterpret_cast<HWND*>(static_cast<BYTE*>(object) + 28);
@@ -865,9 +865,10 @@ namespace
         {
             network.window = window;
             SetWindowSubclass(window, NetworkWindowProc, 0x464b4d31, 0);
-            // Lobby/results previews are separate from the Game controls page.
-            // Both results pages use 1207; only the first host lobby uses 1211.
-            AttachGamePreview(window, GetDlgItem(window, 1211) ? 1211 : 1207);
+            // Only Hosting Game uses 1211. Join Game shares 1207 with the
+            // results screens, which keep their previews centred.
+            const bool hostLobby = GetDlgItem(window, 1211) != nullptr;
+            AttachGamePreview(window, hostLobby ? 1211 : 1207, hostLobby || joinLobby);
             StartAlertTimer();
         }
     }
@@ -1851,7 +1852,14 @@ namespace
         ~Page() { if (previewFont) DeleteObject(previewFont); }
     };
     std::vector<Page*> pages;
-    struct GamePreview { HWND window; RECT bounds; LONG style, extendedStyle; HWND nativeWindow = nullptr; };
+    struct GamePreview
+    {
+        HWND window;
+        RECT bounds;
+        LONG style, extendedStyle;
+        HWND nativeWindow = nullptr;
+        bool alignBottom = false;
+    };
     std::vector<GamePreview> gamePreviews;
 
     RECT Units(HWND window, int x, int y, int width, int height)
@@ -1864,7 +1872,7 @@ namespace
     {
         SetWindowPos(window, HWND_TOP, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
     }
-    RECT MapRectangle(RECT bounds)
+    RECT MapRectangle(RECT bounds, bool alignBottom = false)
     {
         int width = bounds.right - bounds.left, height = MulDiv(width, MapHeight, MapWidth);
         if (height > bounds.bottom - bounds.top)
@@ -1873,7 +1881,7 @@ namespace
             width = MulDiv(height, MapWidth, MapHeight);
         }
         const int x = bounds.left + (bounds.right - bounds.left - width) / 2;
-        const int y = bounds.top + (bounds.bottom - bounds.top - height) / 2;
+        const int y = alignBottom ? bounds.bottom - height : bounds.top + (bounds.bottom - bounds.top - height) / 2;
         return RECT{ x, y, x + width, y + height };
     }
     void RefreshGamePreview(GamePreview preview)
@@ -2170,7 +2178,10 @@ namespace
         DeleteObject(background);
         const Map* map = PreviewMap();
         if (!map || !map->foreground) return;
-        const RECT picture = fit ? MapRectangle(rect) : rect;
+        // The overlay and the native control can both request a repaint.
+        const bool alignBottom = fit && std::any_of(gamePreviews.begin(), gamePreviews.end(),
+            [window](const GamePreview& p) { return p.alignBottom && (p.window == window || p.nativeWindow == window); });
+        const RECT picture = fit ? MapRectangle(rect, alignBottom) : rect;
         const int width = picture.right - picture.left, height = picture.bottom - picture.top;
         if (width <= 0 || height <= 0) return;
         try
@@ -2245,7 +2256,7 @@ namespace
         return DefSubclassProc(window, message, wparam, lparam);
     }
 
-    bool AttachGamePreview(HWND page, int controlId)
+    bool AttachGamePreview(HWND page, int controlId, bool alignBottom)
     {
         HWND window = GetDlgItem(page, controlId);
         if (!window) return false;
@@ -2259,7 +2270,7 @@ namespace
                 0, 0, bounds.right, bounds.bottom, window, nullptr, GetModuleHandleW(nullptr), nullptr);
             if (!overlay) return false;
             if (!SetWindowSubclass(overlay, PreviewProc, 1, 1)) { DestroyWindow(overlay); return false; }
-            gamePreviews.push_back(GamePreview{ overlay, bounds, 0, 0, window });
+            gamePreviews.push_back(GamePreview{ overlay, bounds, 0, 0, window, alignBottom });
             RefreshGamePreview(gamePreviews.back());
             return true;
         }
@@ -2641,7 +2652,7 @@ void JoiningLobby(void* object)
     if (!enabled) return;
     ClearCompletedRound();
     SelectNetworkHost(*reinterpret_cast<uint32_t*>(static_cast<BYTE*>(object) + 0x163c));
-    WatchNetworkWindow(object);
+    WatchNetworkWindow(object, true);
 }
 void JoiningRound(void* object)
 {

@@ -1770,6 +1770,8 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
             const size_t offset = foreground + 13 + color * 3;
             bytes[offset] = GetRValue(colors[i]); bytes[offset + 1] = GetGValue(colors[i]); bytes[offset + 2] = GetBValue(colors[i]);
         }
+        // Make the second terrain solid so both edges of the image are visible.
+        if (i == 1) std::fill_n(bytes.data() + sample.foreground->offset, 1920 * 696, BYTE{ 1 });
         maps[i] = CM::Parse(std::move(bytes));
         maps[i].relativePath = L"Online Worms\\Preview " + std::to_wstring(i + 1) + L".dat";
         Check(CM::Publish(maps[i], CM::ImportedPath(maps[i].relativePath)), "stage distinct installed preview map");
@@ -1837,6 +1839,22 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
                         for (LONG x = 0; x < bounds.right; ++x)
                             painted |= static_cast<uint32_t*>(pixels)[y * 600 + x] == expected;
                     Check(painted, "joining preview paints the newly received palette on both transports");
+                    if (i == 1)
+                    {
+                        const LONG height = picture.bottom - picture.top;
+                        const LONG top = round ? picture.top : bounds.bottom - height;
+                        const LONG x = bounds.right / 2;
+                        auto checkPlacement = [&]() {
+                            Check(GetPixel(dc, x, top) == colors[i] && GetPixel(dc, x, top + height - 1) == colors[i] &&
+                                (!top || GetPixel(dc, x, top - 1) == CM::PreviewBackground) &&
+                                (top + height == bounds.bottom || GetPixel(dc, x, top + height) == CM::PreviewBackground),
+                                "Join Game aligns terrain to the bottom while results stay centred");
+                        };
+                        checkPlacement();
+                        std::fill_n(static_cast<uint32_t*>(pixels), 600 * 300, 0x00333333);
+                        CM::PaintPreview(preview, dc, true); // Native redraw bypasses the overlay.
+                        checkPlacement();
+                    }
                 }
                 auto nativePacket = [&](uint32_t type) {
                     std::vector<BYTE> packet(type == 14 ? 20 : 8);
@@ -2151,14 +2169,21 @@ static void ResultsMapUpdateTests(BYTE* frontend, const char* path, const CM::Ma
         memcpy(frontend + 0x1a7698 + 0x108c, peers, sizeof(peers));
         CM::selected.reset(new CM::Map(sample)); CM::network.hosting = true;
         CM::network.send = CaptureMap; CM::network.source = 10; CM::network.revision = 40;
-        HWND lobby = CreateWindowW(L"STATIC", L"Old host lobby", WS_POPUP, 0, 0, 100, 100, parent, nullptr, nullptr, nullptr);
+        HWND lobby = CreateDialogParamW(resources, MAKEINTRESOURCEW(203), parent, DialogProc, 0);
+        HWND hostPreview = GetDlgItem(lobby, 1211);
+        Check(hostPreview != nullptr, "Hosting Game has its own preview control");
         std::array<BYTE, 0xac> lobbyObject{}; memcpy(lobbyObject.data() + 28, &lobby, 4);
-        CM::WatchNetworkWindow(lobbyObject.data()); CM::RememberCompletedRound(); DestroyWindow(lobby);
+        CM::WatchNetworkWindow(lobbyObject.data());
+        Check(CM::gamePreviews.size() == 1 && CM::gamePreviews.front().nativeWindow == hostPreview &&
+            CM::gamePreviews.front().alignBottom, "Hosting Game attaches a bottom-aligned colour preview");
+        CM::RememberCompletedRound(); DestroyWindow(lobby);
         Check(!CM::network.send && !CM::network.hosting, "native host lobby destruction drops remembered send callback");
         HWND results = CreateDialogParamW(resources, MAKEINTRESOURCEW(245), parent, DialogProc, 0);
         std::array<BYTE, 0xac> object{}; memcpy(object.data() + 28, &results, 4);
         mapPackets.clear(); mapTargets.clear();
         Check(reinterpret_cast<CM::NativeInit>(frontend + 0x611a6)(object.data()) == 1, "initialize actual host results hook after old lobby closes");
+        Check(CM::gamePreviews.size() == 1 && !CM::gamePreviews.front().alignBottom,
+            "host results stay centred after leaving Hosting Game");
         Check(!CM::network.send && CM::network.transport == frontend + 0x176a40 && CM::network.source == 10 &&
             CM::network.checks.size() == 1 && CM::network.outgoing.revision > 40,
             "results initialization queues current map before any native send or Start click");
