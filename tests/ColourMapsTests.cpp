@@ -85,7 +85,11 @@ static bool Rejected(std::vector<BYTE> bytes)
 }
 static void ParserTests(const CM::Map& map)
 {
-    Check(map.pixels.size() == 1920 * 696, "full indexed preview");
+    std::vector<BYTE> scratch;
+    Check(CM::ForegroundPixels(map, scratch) == map.bytes.data() + map.foreground->offset && scratch.empty(),
+        "raw foreground reads directly from the validated LND");
+    Check(map.foreground->previews[0].pixels.empty() && map.foreground->previews[1].pixels.empty(),
+        "parsing does not allocate a preview");
     Check(map.waterOffset + 1 + map.waterPath.size() == map.bytes.size() &&
         map.bytes[map.waterOffset] == map.waterPath.size(), "water path is the final length-prefixed field");
     for (size_t size : { 0u, 4u, 8u, 24u, 28u, 283u, 300u, 10000u })
@@ -93,7 +97,9 @@ static void ParserTests(const CM::Map& map)
     auto bytes = map.bytes;
     bytes[0] = 'G'; Check(Rejected(bytes), "wrong signature rejected");
     bytes = map.bytes; Put(bytes, 4, 0); Check(Rejected(bytes), "wrong declared file size rejected");
-    bytes = map.bytes; Put(bytes, 8, 4096); Check(Rejected(bytes), "unsupported dimensions rejected");
+    Check(CM::MaximumFileSize == 8 * 1024 * 1024, "colour map file limit is still 8 MiB");
+    bytes = map.bytes; Put(bytes, 8, 1928); Check(Rejected(bytes), "width above 1920 rejected");
+    bytes = map.bytes; Put(bytes, 12, 704); Check(Rejected(bytes), "height above 696 rejected");
     bytes = map.bytes; Put(bytes, 16, 2); Check(Rejected(bytes), "invalid cavern flag rejected");
     bytes = map.bytes; Put(bytes, 20, 0xffffffff); Check(Rejected(bytes), "unbounded location count rejected");
     bytes = map.bytes; Put(bytes, 24, 1920); Check(Rejected(bytes), "invalid object coordinate rejected");
@@ -114,24 +120,24 @@ static void ParserTests(const CM::Map& map)
         bytes = map.bytes; bytes[map.waterOffset + 1] = 0;
         Check(Rejected(bytes), "embedded control characters in water path rejected");
     }
-    auto waterMap = map;
+    CM::MapPtr waterMap = std::make_shared<CM::Map>(map);
     for (const wchar_t* name : { L"Blue", L"Yellow", L"Red", L"Black" })
     {
         Check(CM::ChangeWater(waterMap, name), "change encoded water resource");
-        auto parsed = CM::Parse(waterMap.bytes);
-        Check(_wcsicmp(CM::WaterName(parsed).c_str(), name) == 0 && parsed.pixels == map.pixels && parsed.waterOffset == map.waterOffset,
+        auto parsed = CM::Parse(waterMap->bytes);
+        Check(_wcsicmp(CM::WaterName(parsed).c_str(), name) == 0 && waterMap->foreground == map.foreground && parsed.waterOffset == map.waterOffset,
             "variable-length water change reparses without terrain changes");
         auto originalPrefix = std::vector<BYTE>(map.bytes.begin(), map.bytes.begin() + map.waterOffset);
-        auto changedPrefix = std::vector<BYTE>(waterMap.bytes.begin(), waterMap.bytes.begin() + waterMap.waterOffset);
+        auto changedPrefix = std::vector<BYTE>(waterMap->bytes.begin(), waterMap->bytes.begin() + waterMap->waterOffset);
         Put(changedPrefix, 4, static_cast<uint32_t>(map.bytes.size()));
         Check(originalPrefix == changedPrefix, "water edit changes only final path and outer length");
     }
-    const auto originalWaterBytes = waterMap.bytes;
-    Check(CM::ChangeWater(waterMap, L"bLaCk") && waterMap.bytes == originalWaterBytes,
+    const auto originalWaterMap = waterMap;
+    Check(CM::ChangeWater(waterMap, L"bLaCk") && waterMap == originalWaterMap,
         "choosing same water preserves original path case and bytes");
     for (const auto& name : { std::wstring{}, std::wstring(L"Blue/other"), std::wstring(L"Blue\\other"),
         std::wstring(L"Blue\n"), std::wstring(256, L'x') })
-        Check(!CM::ChangeWater(waterMap, name) && waterMap.bytes == originalWaterBytes, "invalid water edit leaves selected bytes intact");
+        Check(!CM::ChangeWater(waterMap, name) && waterMap == originalWaterMap, "invalid water edit leaves selected bytes intact");
     // A compressed literal/back-reference fixture exercises the bounded
     // decoder without relying on any shipped compressed map.
     CM::Map compressed;
@@ -146,12 +152,86 @@ static void ParserTests(const CM::Map& map)
     data.insert(data.end(), { 0x80, 0 });
     Put(data, 4, static_cast<uint32_t>(data.size()));
     CM::Reader reader{ data }; CM::ReadImage(reader, compressed, 0);
-    Check(compressed.pixels.size() == 1920 * 696 && compressed.pixels.back() == 1, "compressed overlapping copies decoded");
+    compressed.bytes = data;
+    const auto& red = CM::CachedPreview(compressed, 317, 115);
+    Check(compressed.foreground->compressed && red.pixels.size() == 317 * 115 &&
+        std::all_of(red.pixels.begin(), red.pixels.end(), [](RGBQUAD c) { return c.rgbRed == 255 && !c.rgbGreen && !c.rgbBlue; }),
+        "compressed overlapping copies decode on demand for an odd-width preview");
     data[20] = 0x80; data[21] = 1; // Back-reference before any output.
     bool invalid = false;
     try { CM::Reader bad{ data }; CM::ReadImage(bad, compressed, 0); } catch (...) { invalid = true; }
     Check(invalid, "invalid compressed back-reference rejected");
     puts("PASS: bounded LND/image parsing, malformed data and compressed previews");
+}
+
+// Use the same raw IMG and palette layout as the supplied maps so all test
+// previews go through the parser, including replacement of a cached image.
+static CM::MapPtr PreviewFixture(const CM::Map& sample, RGBQUAD color, int airWidth = 0)
+{
+    auto bytes = sample.bytes;
+    uint32_t spawns;
+    memcpy(&spawns, bytes.data() + 20, 4);
+    const size_t image = 28 + 8 * spawns;
+    Check(!sample.foreground->compressed && bytes[image + 8] == 0 && bytes[image + 10] == 0x80,
+        "preview fixture has an uncompressed indexed foreground");
+    bytes[image + 13] = color.rgbRed;
+    bytes[image + 14] = color.rgbGreen;
+    bytes[image + 15] = color.rgbBlue;
+    for (int y = 0; y < 696; ++y)
+    {
+        BYTE* row = bytes.data() + sample.foreground->offset + y * 1920;
+        std::fill_n(row, airWidth, BYTE{ 0 });
+        std::fill(row + airWidth, row + 1920, BYTE{ 1 });
+    }
+    auto map = std::make_shared<CM::Map>(CM::Parse(std::move(bytes)));
+    map->relativePath = sample.relativePath;
+    map->sourceSize = static_cast<uint32_t>(map->bytes.size());
+    map->sourceCrc = CM::Checksum(map->bytes);
+    return map;
+}
+
+static void PreviewFilterTests(const CM::Map& sample)
+{
+    const auto original = PreviewFixture(sample, { 0, 0, 255, 0 }, 960);
+    const auto& first = CM::CachedPreview(*original, 317, 115);
+    const auto* data = first.pixels.data();
+    const auto middle = data[57 * 317 + 158];
+    Check(middle.rgbRed == 128 && middle.rgbGreen == 80 && middle.rgbBlue == 128,
+        "odd preview width averages the half-covered edge in RGB with the blue sky");
+    Check(CM::CachedPreview(*original, 317, 115).pixels.data() == data, "repeat paint reuses preview storage");
+    const auto* second = CM::CachedPreview(*original, 400, 145).pixels.data();
+    Check(CM::CachedPreview(*original, 317, 115).pixels.data() == data &&
+        CM::CachedPreview(*original, 400, 145).pixels.data() == second, "both tab sizes survive tab switches");
+
+    auto edited = original;
+    CM::ChangeSettings(edited, original->cavern, original->waterPath);
+    Check(edited == original, "unchanged style keeps the same map");
+    CM::ChangeSettings(edited, !original->cavern, original->waterPath);
+    Check(edited != original && edited->bytes[16] != original->bytes[16] &&
+        CM::CachedPreview(*edited, 400, 145).pixels.data() == second, "style edits keep the cached foreground");
+    Check(CM::ChangeWater(edited, L"Yellow") && CM::CachedPreview(*edited, 317, 115).pixels.data() == data &&
+        CM::Checksum(original->bytes) == original->sourceCrc, "water edits preserve the cache and frozen bytes");
+    CM::CachedPreview(*edited, 241, 87);
+    const auto& cache = original->foreground->previews;
+    Check(cache.size() == 2 && cache[0].width == 241 && cache[1].width == 317,
+        "resizing only replaces the least recently used size");
+
+    Check(CM::ChangeWater(edited, L"LongerWaterName") && edited->bytes.capacity() < edited->bytes.size() + 1024 &&
+        edited->foreground == original->foreground, "a longer path does not reserve another half-map");
+
+    auto bytes = original->bytes;
+    auto* pixels = bytes.data() + original->foreground->offset;
+    std::fill_n(pixels, 1920 * 696, BYTE{ 0 });
+    std::fill_n(pixels + 1920 * 3, 1920, BYTE{ 1 });
+    std::fill_n(pixels + 1920 * 695, 1920, BYTE{ 1 });
+    const auto thin = CM::Parse(std::move(bytes));
+    const auto& preview = CM::CachedPreview(thin, 320, 116);
+    Check(preview.pixels.size() == 320 * 116 && preview.pixels[320].rgbRed == 0,
+        "preview stores only the fitted image with no bleed into adjacent rows");
+    for (const auto color : { preview.pixels.front(), preview.pixels.back() })
+        Check(color.rgbRed == 43 && color.rgbGreen == 133 && color.rgbBlue == 213,
+            "single-pixel platforms at both ends survive sixfold reduction with exact coverage");
+    puts("PASS: shared previews, two-size cache, fractional edges and thin terrain");
 }
 
 static int nativeCalls = 0;
@@ -411,7 +491,7 @@ static void EditorTests(const char* frontend, const CM::Map& map)
         Check(published.cavern == (choice == 1) && published.bytes == expected, "published map carries selected style");
     }
     std::filesystem::remove(styleDirectory / "land.dat"); std::filesystem::remove(styleDirectory);
-    auto beforeWater = *CM::selected;
+    const auto beforeWater = CM::selected;
     std::filesystem::create_directory(styleDirectory);
     for (const wchar_t* name : { L"Yellow", L"Red", L"Blue" })
     {
@@ -420,13 +500,12 @@ static void EditorTests(const char* frontend, const CM::Map& map)
         Check(index != CB_ERR, "native water colour remains available");
         SendMessageW(water, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
         SendMessageW(window, WM_COMMAND, MAKEWPARAM(1020, CBN_SELCHANGE), reinterpret_cast<LPARAM>(water));
-        Check(CM::WaterName(*CM::selected) == name && CM::selected->pixels == beforeWater.pixels &&
-            CM::selected->cavern == beforeWater.cavern, "water dropdown edits selected map without regeneration");
+        Check(CM::WaterName(*CM::selected) == name && CM::selected->foreground == beforeWater->foreground &&
+            CM::selected->cavern == beforeWater->cavern, "water dropdown edits selected map without regeneration");
         Check(CM::Publish(*CM::selected, (styleDirectory / "land.dat").wstring()), "publish edited water colour");
         Check(CM::Load((styleDirectory / "land.dat").c_str()).bytes == CM::selected->bytes, "published terrain retains selected water path");
     }
-    auto prefixedWater = beforeWater;
-    Check(CM::ChangeWater(prefixedWater, L"Green"), "prepare water path normalization fixture");
+    auto prefixedWater = *beforeWater;
     // Match case and slash/prefix variants without rewriting the import.
     const std::string variant = ".\\data/water/gReEn";
     prefixedWater.bytes.resize(prefixedWater.waterOffset);
@@ -445,15 +524,17 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
     HGDIOBJ previous = SelectObject(dc, bitmap);
     CM::PaintPreview(CM::pages[0]->preview, dc);
-    auto realPixels = CM::selected->pixels;
-    CM::selected->pixels.assign(1920 * 696, 1);
+    const auto realMap = CM::selected;
+    const auto color = map.foreground->palette[1];
+    CM::selected = PreviewFixture(map, color);
     CM::PaintPreview(CM::pages[0]->preview, dc);
     RECT previewRect{}; GetClientRect(CM::pages[0]->preview, &previewRect);
-    const auto color = map.palette[1];
     auto checkPicture = [&](HWND pictureWindow) {
         RECT size{}; GetClientRect(pictureWindow, &size);
         Check(abs(size.bottom - MulDiv(size.right, 696, 1920)) <= 1, "preview control follows map aspect ratio");
-        const COLORREF expected = RGB(CM::selected->palette[1].rgbRed, CM::selected->palette[1].rgbGreen, CM::selected->palette[1].rgbBlue);
+        const COLORREF expected = RGB(color.rgbRed, color.rgbGreen, color.rgbBlue);
+        const auto& cached = CM::selected->foreground->previews.front();
+        Check(cached.width == size.right && cached.height == size.bottom, "cache uses actual preview box dimensions");
         for (int y = 0; y < size.bottom; ++y)
             for (int x = 0; x < size.right; ++x)
                 Check(GetPixel(dc, x, y) == expected, "entire preview is image, without text or letterbox borders");
@@ -469,17 +550,15 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     checkPicture(gamePreview);
     Check(GetPixel(dc, previewRect.right / 2, previewRect.bottom / 2) == RGB(color.rgbRed, color.rgbGreen, color.rgbBlue),
         "switching to Game controls paints the current imported palette");
-    CM::selected->palette[1].rgbRed ^= 0xff;
+    auto nextColor = color; nextColor.rgbRed ^= 0xff;
+    CM::selected = PreviewFixture(map, nextColor);
     CM::RefreshAll();
     SendMessageW(gamePreview, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-    const auto nextColor = CM::selected->palette[1];
     Check(GetPixel(dc, previewRect.right / 2, previewRect.bottom / 2) == RGB(nextColor.rgbRed, nextColor.rgbGreen, nextColor.rgbBlue),
         "Game controls refreshes when the imported selection changes");
+    CM::selected = PreviewFixture(map, {}, 960); // Black land beside blue air.
     const auto sourceBytes = CM::selected->bytes;
-    const auto sourceAir = CM::selected->palette[0];
-    CM::selected->palette[1] = {}; // Black land must remain black beside blue air.
-    for (int y = 0; y < 696; ++y)
-        std::fill_n(CM::selected->pixels.begin() + y * 1920, 960, BYTE{ 0 });
+    const auto sourceAir = CM::selected->foreground->palette[0];
     for (HWND pictureWindow : { CM::pages[0]->preview, gamePreview })
     {
         SendMessageW(pictureWindow, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
@@ -487,9 +566,9 @@ static void EditorTests(const char* frontend, const CM::Map& map)
         Check(GetPixel(dc, size.right / 4, size.bottom / 2) == RGB(0, 160, 255), "air matches native terrain preview blue on both tabs");
         Check(GetPixel(dc, size.right * 3 / 4, size.bottom / 2) == RGB(0, 0, 0), "black terrain colours remain unchanged");
     }
-    Check(CM::selected->bytes == sourceBytes && memcmp(&CM::selected->palette[0], &sourceAir, sizeof(sourceAir)) == 0,
+    Check(CM::selected->bytes == sourceBytes && memcmp(&CM::selected->foreground->palette[0], &sourceAir, sizeof(sourceAir)) == 0,
         "preview background does not modify source bytes or palette");
-    CM::selected->pixels.swap(realPixels);
+    CM::selected = realMap;
     SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc);
     CM::network.joining = true; CM::network.remote.reset(new CM::Map(*CM::selected)); CM::RefreshAll();
     Check(!IsWindowEnabled(GetDlgItem(window, CM::GenerateId)), "joiners cannot replace the host's map using Generate");
@@ -593,7 +672,7 @@ static void CallerTests(BYTE* frontend, const CM::Map& map)
     bool yellowWater = true;
     for (const auto calls : { std::pair<size_t, size_t>{0x79567, 0x7958c}, {0x77dff, 0x77e46} })
     {
-        Check(CM::ChangeWater(*CM::selected, yellowWater ? L"Yellow" : L"Red"), "choose water before real local launch");
+        Check(CM::ChangeWater(CM::selected, yellowWater ? L"Yellow" : L"Red"), "choose water before real local launch");
         yellowWater = false;
         const int before = nativeCalls;
         CM::preparingLocal = false;
@@ -841,7 +920,7 @@ static void PacedNetworkTests(const CM::Map& sample)
 {
     const uint32_t peer = 20; memcpy(CM::image + 0x1a7698 + 0x108c, &peer, 4);
     CM::enabled = true; CM::ResetNetwork(); CM::network.hosting = true; CM::network.source = 10;
-    CM::OutgoingMap(&sample); CM::QueueMap(0, true);
+    CM::OutgoingMap(std::make_shared<CM::Map>(sample)); CM::QueueMap(0, true);
     CM::mapSendAttempt = BusyMapAttempt; busyAttempts = 0; CM::PumpNetworkQueues();
     Check(busyAttempts == 1 && !CM::network.checks.empty() && !CM::network.failed, "busy reference send returns after one attempt");
     CM::network.checks.front().lastProgress = GetTickCount() - 15000; CM::PumpNetworkQueues();
@@ -1214,23 +1293,24 @@ static void ReferenceTests(const CM::Map& map)
 {
     const auto directory = std::filesystem::path(CM::GameDirectory()) / L"Data";
     Check(!std::filesystem::exists(directory), "isolated reference fixture"); std::filesystem::create_directory(directory);
-    const auto identity = CM::OutgoingMap(&map);
+    const auto identity = CM::OutgoingMap(std::make_shared<CM::Map>(map));
     const auto packet = CM::ReferencePacket(&map, identity);
     Check(packet.size() == sizeof(CM::MapReference) + CM::EncodePath(map.relativePath).size() + map.waterPath.size() &&
         packet.size() < 1200 && packet.size() < map.bytes.size(), "exact reference contains path/settings only, never terrain bytes");
-    CM::MapReference reference; std::unique_ptr<CM::Map> resolved;
+    CM::MapReference reference; CM::MapPtr resolved;
     auto resolve = [&](const std::vector<BYTE>& bytes) { resolved.reset(); return CM::ResolveReference(bytes.data(), static_cast<uint32_t>(bytes.size()), reference, resolved); };
     Check(resolve(packet) == CM::MapResult::Ready && resolved && resolved->bytes == map.bytes &&
         CM::Load((directory / L"land.dat").c_str()).bytes == map.bytes, "installed map hash validates and exact bytes publish before readiness");
-    auto edited = map; edited.cavern = !map.cavern; Put(edited.bytes, 16, edited.cavern);
+    auto edited = CM::network.outgoingMap;
+    Check(CM::ChangeSettings(edited, !map.cavern, map.waterPath), "edit host border");
     Check(CM::ChangeWater(edited, L"Purple"), "edit host water");
-    const auto editedPacket = CM::ReferencePacket(&edited, CM::OutgoingMap(&edited));
-    Check(resolve(editedPacket) == CM::MapResult::Ready && resolved->bytes == edited.bytes &&
+    const auto editedPacket = CM::ReferencePacket(edited.get(), CM::OutgoingMap(edited));
+    Check(resolve(editedPacket) == CM::MapResult::Ready && resolved->bytes == edited->bytes &&
         CM::LoadImported(map.relativePath).bytes == map.bytes, "source hash is checked before applying host style/water without changing installed maps");
     const auto localPath = std::filesystem::path(CM::ImportedPath(map.relativePath));
     const auto hidden = std::filesystem::path(localPath.wstring() + L".fixture-backup");
     std::filesystem::rename(localPath, hidden);
-    Check(resolve(packet) == CM::MapResult::Missing && !resolved && CM::Load((directory / L"land.dat").c_str()).bytes == edited.bytes,
+    Check(resolve(packet) == CM::MapResult::Missing && !resolved && CM::Load((directory / L"land.dat").c_str()).bytes == edited->bytes,
         "missing exact relative path reports missing and preserves the previous land.dat");
     std::filesystem::rename(hidden, localPath);
     auto wrong = map; wrong.cavern = !wrong.cavern; Put(wrong.bytes, 16, wrong.cavern); Check(CM::Publish(wrong, localPath.wstring()), "stage different local map");
@@ -1389,7 +1469,7 @@ static void MapAlertTests(const CM::Map& sample)
     memcpy(CM::image + 0x1a7698 + 0x108c, peers, sizeof(peers));
     const auto directory = std::filesystem::path(CM::GameDirectory()) / L"Data";
     Check(!std::filesystem::exists(directory), "isolated alert fixture"); std::filesystem::create_directory(directory);
-    auto identity = CM::OutgoingMap(&sample);
+    auto identity = CM::OutgoingMap(std::make_shared<CM::Map>(sample));
     CM::QueueMap(0, true);
     events.clear(); alertMessages.clear(); CM::PumpNetworkQueues();
     Check(events.size() == 2 && alertMessages.empty(), "references go to both peers without synchronous popups");
@@ -1471,7 +1551,7 @@ static void MapAlertTests(const CM::Map& sample)
         "later errors update the same window without disabling frontend or stacking popups");
     CM::QueueMapAlert(20, next, CM::MapResult::Invalid, L"obsolete.dat");
     auto changed = sample; changed.cavern = !changed.cavern; Put(changed.bytes, 16, changed.cavern);
-    CM::OutgoingMap(&changed);
+    CM::OutgoingMap(std::make_shared<CM::Map>(changed));
     Check(CM::network.alerts.empty() && !CM::alertTimer && CM::network.mapRecipients.empty() &&
         !CM::ErrorPopupOpen(fallbackPopup) && !CM::network.alertStart.revision, "new selection clears start scope and closes obsolete error window");
     CM::ResetNetwork(); CM::network.window = window; alertMessages.clear(); events.clear();
@@ -1573,7 +1653,8 @@ static void NetworkTests(const CM::Map& sample)
         auto nativeReady = events.front(); events.pop_front(); client = std::move(CM::network); CM::network = std::move(host); memcpy(CM::image + 0x1892ac, &hostId, 4);
         Check(CM::AcceptReady(peer, nativeReady.packet.data(), static_cast<uint32_t>(nativeReady.packet.size())) &&
             !CM::AcceptReady(peer, nativeReady.packet.data(), static_cast<uint32_t>(nativeReady.packet.size())), "native start requires the sent Go and rejects duplicate readiness");
-        CM::ResetNetwork(); CM::network.hosting = true; CM::network.source = hostId; CM::OutgoingMap(&sample); CM::QueueMap(0, true); CM::PumpNetworkQueues();
+        CM::ResetNetwork(); CM::network.hosting = true; CM::network.source = hostId;
+        CM::OutgoingMap(std::make_shared<CM::Map>(sample)); CM::QueueMap(0, true); CM::PumpNetworkQueues();
         CM::MapReply negative; negative.header.type = CM::MapAckPacketType; negative.header.identity = CM::network.outgoing;
         negative.sourceCrc = sample.sourceCrc; negative.result = CM::MapResult::Missing;
         Check(CM::ReceiveMapAck(peer, &negative, sizeof(negative)) && CM::network.failed,
@@ -1768,7 +1849,8 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
                     else FN::ReceiveLobbyPacket(object.data(), nullptr, host, packet.data(), length);
                 };
                 nativePacket(27);
-                Check(CM::NetworkMap() && CM::NetworkMap()->bytes == maps[1].bytes, "joining Go freezes terrain before native startup");
+                Check(CM::NetworkMap() && CM::network.roundMap == CM::network.remote &&
+                    CM::NetworkMap()->bytes == maps[1].bytes, "joining Go shares the validated terrain before native startup");
                 // MFC/native startup can replace the control's own procedure.
                 // Our overlay must survive without restoring or chaining it.
                 SetWindowLongPtrW(preview, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(DefWindowProcW));
@@ -1802,7 +1884,8 @@ static void __fastcall NativeGoFixture(void* object, void*)
     ++nativeGoCalls;
     HWND window = *reinterpret_cast<HWND*>(static_cast<BYTE*>(object) + 28);
     EnableWindow(window, FALSE); SetTimer(window, 8, 30000, nullptr);
-    if (expectedGoMap) Check(CM::network.checks.empty() && CM::NetworkMap() && CM::NetworkMap()->bytes == expectedGoMap->bytes,
+    if (expectedGoMap) Check(CM::network.checks.empty() && CM::NetworkMap() && CM::network.roundMap == CM::network.startMap &&
+        CM::network.startMap == CM::network.outgoingMap && CM::NetworkMap()->bytes == expectedGoMap->bytes,
         "native Go disables the UI only after the frozen terrain is confirmed");
     const std::array<uint32_t, 2> go{ 27, 0 };
     CM::SendNetworkPacket(CM::image + 0x176a40, 10, 0, true, go.data(), sizeof(go), CaptureMap);
@@ -1831,7 +1914,9 @@ static void HostGoPreflightTests(BYTE* frontend, const CM::Map& map)
         go(object.data()); go(object.data());
         Check(CM::network.deferredGo && nativeGoCalls == 0 && IsWindowEnabled(window) && mapPackets.empty(),
             "actual first/next-round Go detours return without disabling the frontend or entering native startup");
-        CM::selected.reset(); go(object.data()); CM::selected.reset(new CM::Map(map));
+        Check(CM::selected == CM::network.startMap && CM::network.outgoingMap == CM::selected,
+            "selection, published reference and Go share one map");
+        CM::selected.reset(); go(object.data()); CM::selected = CM::network.startMap;
         Check(nativeGoCalls == 0 && CM::network.deferredGo, "a later reset cannot trigger a second native Go while frozen Go is pending");
         PostMessageW(window, WM_APP + 1, 0, 0); MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
@@ -1839,8 +1924,11 @@ static void HostGoPreflightTests(BYTE* frontend, const CM::Map& map)
         CM::network.goStarted = GetTickCount() - 30000; CM::PumpNetworkQueues();
         Check(!CM::network.failed && CM::network.deferredGo && nativeGoCalls == 0,
             "a slow map check does not spend the native 30-second Go timeout");
-        CM::ChangeWater(*CM::selected, L"Purple"); CM::SelectionChanged();
-        Check(CM::network.startMap->bytes == map.bytes, "Go preflight retains the selected bytes when later edits occur");
+        Check(CM::ChangeWater(CM::selected, CM::WaterName(map) == L"Purple" ? L"Blue" : L"Purple"), "edit pending selection");
+        CM::SelectionChanged();
+        Check(CM::network.startMap->bytes == map.bytes && CM::selected != CM::network.startMap &&
+            CM::selected->foreground == CM::network.startMap->foreground,
+            "water edit detaches the bytes and shares the preview while Go retains the frozen selection");
         const uint32_t latePeer = 30, snapshotType = 5;
         memcpy(frontend + 0x1a7698 + 0x1090, &latePeer, 4);
         std::vector<BYTE> snapshot(0x10de); memcpy(snapshot.data(), &snapshotType, 4);
@@ -1897,9 +1985,7 @@ static void OfflineRoundPreviewTests(BYTE* frontend, const char* path, const CM:
     HWND parent = CreateWindowW(L"STATIC", L"Offline results fixture", WS_OVERLAPPEDWINDOW,
         0, 0, 900, 500, nullptr, nullptr, nullptr, nullptr);
     Check(parent != nullptr, "create offline results parent");
-    CM::ResetNetwork(); CM::selected.reset(new CM::Map(map));
-    CM::selected->pixels.assign(1920 * 696, 1);
-    CM::selected->palette[1] = RGBQUAD{ 30, 20, 230, 0 };
+    CM::ResetNetwork(); CM::selected = PreviewFixture(map, { 30, 20, 230, 0 });
     const auto originalInit = CM::originalCreateLocalRound;
     CM::originalCreateLocalRound = reinterpret_cast<CM::NativeInit>(LocalRoundInitFixture);
     for (unsigned round = 0; round < 2; ++round)
@@ -1943,8 +2029,7 @@ static void OfflineRoundPreviewTests(BYTE* frontend, const char* path, const CM:
             GetWindowLongW(preview, GWL_STYLE) == style, "generated reset reveals the unmodified native offline results preview");
         RECT bounds{}; GetWindowRect(preview, &bounds);
         Check(EqualRect(&originalBounds, &bounds), "offline results native geometry remains unchanged");
-        CM::selected.reset(new CM::Map(map)); CM::selected->pixels.assign(1920 * 696, 1);
-        CM::selected->palette[1] = RGBQUAD{ 30, 20, 230, 0 }; CM::RefreshAll();
+        CM::selected = PreviewFixture(map, { 30, 20, 230, 0 }); CM::RefreshAll();
         Check(GetWindowLongW(overlay, GWL_STYLE) & WS_VISIBLE, "another import restores the results colour preview");
         SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc);
         DestroyWindow(window);
@@ -1971,16 +2056,11 @@ static void NetworkRoundPreviewTests(BYTE* frontend, const char* path, const CM:
             {
                 CM::ResetNetwork(); memcpy(CM::image + 0x188b14, &reliable, 4);
                 CM::network.hosting = !joining; CM::network.joining = joining; CM::network.host = joining ? 10 : 0;
-                CM::selected.reset(new CM::Map(map));
-                CM::selected->pixels.assign(1920 * 696, 1); CM::selected->palette[1] = RGBQUAD{ 30, 20, 230, 0 };
-                if (joining)
-                {
-                    CM::network.remote.reset(new CM::Map(*CM::selected));
-                    CM::network.remote->palette[1] = RGBQUAD{ 230, 20, 30, 0 };
-                }
-                CM::network.round = { CM::MapTrailerMagic, round + 1, static_cast<uint32_t>(map.bytes.size()), CM::Checksum(map.bytes) };
+                CM::selected = PreviewFixture(map, { 30, 20, 230, 0 });
+                if (joining) CM::network.remote = PreviewFixture(map, { 230, 20, 30, 0 });
+                CM::network.roundMap = joining ? CM::network.remote : CM::selected;
+                CM::network.round = { CM::MapTrailerMagic, round + 1, CM::network.roundMap->sourceSize, CM::network.roundMap->sourceCrc };
                 CM::network.complete = CM::network.incoming = CM::network.round;
-                CM::network.roundMap.reset(new CM::Map(joining ? *CM::network.remote : *CM::selected));
                 const auto identity = CM::network.round;
                 CM::network.acknowledgements[0].push_back(20);
                 HWND window = CreateDialogParamW(resources, MAKEINTRESOURCEW(joining ? 246 : 245), parent, DialogProc, 0);
@@ -2145,14 +2225,11 @@ static void JoiningRoundTransitionTests(BYTE* frontend, const char* path, const 
             {
                 CM::ResetNetwork(); memcpy(CM::image + 0x188b14, &reliable, 4);
                 CM::network.joining = true; CM::network.host = 10;
-                CM::network.remote.reset(new CM::Map(sample));
-                CM::network.remote->pixels.assign(1920 * 696, 1);
-                CM::network.remote->palette[1] = RGBQUAD{ 230, 20, 30, 0 };
-                CM::selected.reset(new CM::Map(sample)); // unrelated local import must never replace host preview
-                CM::selected->pixels.assign(1920 * 696, 1); CM::selected->palette[1] = RGBQUAD{ 30, 20, 230, 0 };
-                CM::network.round = { CM::MapTrailerMagic, 1, static_cast<uint32_t>(sample.bytes.size()), CM::Checksum(sample.bytes) };
+                CM::network.remote = PreviewFixture(sample, { 230, 20, 30, 0 });
+                CM::selected = PreviewFixture(sample, { 30, 20, 230, 0 }); // unrelated local import
+                CM::network.round = { CM::MapTrailerMagic, 1, CM::network.remote->sourceSize, CM::network.remote->sourceCrc };
                 CM::network.complete = CM::network.incoming = CM::network.round;
-                CM::network.roundMap.reset(new CM::Map(*CM::network.remote));
+                CM::network.roundMap = CM::network.remote;
                 const auto identity = CM::network.round;
                 HWND lobby = CreateDialogParamW(resources, MAKEINTRESOURCEW(205), parent, DialogProc, 0);
                 Check(lobby != nullptr, "create actual initial joining lobby");
@@ -2163,7 +2240,8 @@ static void JoiningRoundTransitionTests(BYTE* frontend, const char* path, const 
                 start.insert(start.end(), trailer, trailer + sizeof(identity));
                 uint32_t length = static_cast<uint32_t>(start.size());
                 Check(CM::ReceiveNetwork(10, 10, start.data(), length) && length == 20 && CM::completedRoundMap &&
-                    CM::network.leavingForMatch, "validated native start snapshots joiner's frozen map before lobby destruction");
+                    CM::completedRoundMap == CM::network.roundMap && CM::network.leavingForMatch,
+                    "validated native start shares joiner's frozen map before lobby destruction");
                 if (closeBeforeEngine) DestroyWindow(lobby);
                 if (reliable)
                 {
@@ -2352,7 +2430,7 @@ int main(int argc, char** argv)
         Check(!std::filesystem::exists(importRoot), "isolated import fixture");
         std::filesystem::create_directories(importRoot / L"Online Worms");
         Check(CM::Publish(*sample, CM::ImportedPath(sample->relativePath)), "stage installed colour map");
-        ParserTests(*sample); ReferenceTests(*sample); PublishTests(*sample); EditorTests(argv[1], *sample); NativePopupLifecycleTests(); MapAlertTests(*sample); NetworkTests(*sample); PreviewResetNetworkTests(*sample); PacedNetworkTests(*sample); HandshakeBackpressureTests(*sample); SharedNetworkTests(*sample); JoiningPreviewTests(argv[1], *sample); HookTests(argv[1], *sample);
+        ParserTests(*sample); PreviewFilterTests(*sample); ReferenceTests(*sample); PublishTests(*sample); EditorTests(argv[1], *sample); NativePopupLifecycleTests(); MapAlertTests(*sample); NetworkTests(*sample); PreviewResetNetworkTests(*sample); PacedNetworkTests(*sample); HandshakeBackpressureTests(*sample); SharedNetworkTests(*sample); JoiningPreviewTests(argv[1], *sample); HookTests(argv[1], *sample);
         std::filesystem::remove(CM::ImportedPath(sample->relativePath));
         std::filesystem::remove(importRoot / L"Online Worms"); std::filesystem::remove(importRoot); std::filesystem::remove(importRoot.parent_path());
         return 0;

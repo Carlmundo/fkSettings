@@ -230,23 +230,59 @@ namespace
         if (length) MultiByteToWideChar(CP_UTF8, 0, text, -1, &message[0], length);
         ShowErrorPopup(nullptr, owner, message.c_str(), ImportCaption(resourceOwner).c_str());
     }
+    constexpr int MapWidth = 1920, MapHeight = 696;
+    struct Preview
+    {
+        int width = 0, height = 0;
+        std::vector<RGBQUAD> pixels;
+    };
+    struct Foreground
+    {
+        size_t offset = 0;
+        bool compressed = false;
+        std::array<RGBQUAD, 256> palette{};
+        // UI thread only. Keep the two most recent control sizes across tab switches.
+        mutable std::array<Preview, 2> previews;
+    };
     struct Map
     {
-        std::vector<BYTE> bytes, pixels;
-        std::array<RGBQUAD, 256> palette{};
+        std::vector<BYTE> bytes;
+        std::shared_ptr<const Foreground> foreground;
         std::wstring relativePath;
         uint32_t sourceSize = 0, sourceCrc = 0;
         bool cavern = false;
         size_t waterOffset = 0;
         std::string waterPath;
+
+        Map() = default;
+        // The only edits are the border flag and final length-prefixed water
+        // path. Reserve the exact length before copying the terrain, since
+        // even a one-byte growth could otherwise reallocate the entire LND.
+        Map(const Map& source, bool border, const std::string& water)
+            : foreground(source.foreground), relativePath(source.relativePath),
+              sourceSize(source.sourceSize), sourceCrc(source.sourceCrc),
+              cavern(border), waterOffset(source.waterOffset), waterPath(water)
+        {
+            const uint32_t size = static_cast<uint32_t>(waterOffset + 1 + waterPath.size());
+            bytes.reserve(size);
+            bytes.insert(bytes.end(), source.bytes.begin(), source.bytes.begin() + waterOffset);
+            bytes.push_back(static_cast<BYTE>(waterPath.size()));
+            bytes.insert(bytes.end(), waterPath.begin(), waterPath.end());
+            const uint32_t flag = cavern ? 1 : 0;
+            memcpy(bytes.data() + 4, &size, sizeof(size));
+            memcpy(bytes.data() + 16, &flag, sizeof(flag));
+        }
     };
+    // All stages of a round share the same immutable selection. Only an edit
+    // creates new LND bytes, and even then the foreground stays the same.
+    using MapPtr = std::shared_ptr<const Map>;
     struct Reader
     {
         const std::vector<BYTE>& bytes;
         size_t position = 0;
         void Require(size_t count) const
         {
-            if (count > bytes.size() - position) throw std::runtime_error("Truncated terrain file.");
+            if (position > bytes.size() || count > bytes.size() - position) throw std::runtime_error("Truncated terrain file.");
         }
         unsigned Byte() { Require(1); return bytes[position++]; }
         unsigned Word() { unsigned n = Byte(); return n | (Byte() << 8); }
@@ -264,6 +300,38 @@ namespace
         }
     };
 
+    const BYTE* ReadPixels(Reader& reader, size_t size, bool compressed, std::vector<BYTE>& scratch)
+    {
+        if (!compressed)
+        {
+            const size_t offset = reader.position;
+            reader.Skip(size);
+            return reader.bytes.data() + offset;
+        }
+        scratch.clear();
+        scratch.reserve(size);
+        for (;;)
+        {
+            const unsigned command = reader.Byte();
+            if (!(command & 0x80))
+            {
+                if (scratch.size() == size) throw std::runtime_error("Image exceeds its dimensions.");
+                scratch.push_back(static_cast<BYTE>(command));
+                continue;
+            }
+            unsigned length = (command >> 3) & 15;
+            unsigned distance = ((command << 8) | reader.Byte()) & 0x7ff;
+            if (!length && !distance) break;
+            if (length) { length += 2; ++distance; }
+            else length = reader.Byte() + 18;
+            if (!distance || distance > scratch.size() || length > size - scratch.size())
+                throw std::runtime_error("Invalid compressed terrain image.");
+            while (length--) scratch.push_back(scratch[scratch.size() - distance]);
+        }
+        if (scratch.size() != size) throw std::runtime_error("Incomplete compressed terrain image.");
+        return scratch.data();
+    }
+
     void ReadImage(Reader& reader, Map& map, unsigned imageIndex)
     {
         const size_t start = reader.position;
@@ -279,6 +347,7 @@ namespace
         const unsigned flags = reader.Byte();
         if (bits != (imageIndex == 0 ? 8u : 1u) || (flags & ~0xc0u))
             throw std::runtime_error("Expected an 8-bit foreground and 1-bit terrain masks.");
+        auto foreground = imageIndex == 0 ? std::make_shared<Foreground>() : nullptr;
         unsigned colors = 0;
         if (flags & 0x80)
         {
@@ -290,54 +359,29 @@ namespace
                 color.rgbRed = static_cast<BYTE>(reader.Byte());
                 color.rgbGreen = static_cast<BYTE>(reader.Byte());
                 color.rgbBlue = static_cast<BYTE>(reader.Byte());
-                if (imageIndex == 0) map.palette[i] = color;
+                if (foreground) foreground->palette[i] = color;
             }
         }
         if (imageIndex == 0 && !(flags & 0x80)) throw std::runtime_error("The foreground has no palette.");
-        unsigned width = reader.Word(), height = reader.Word();
-        if (width != (imageIndex == 3 ? 240u : 1920u) || height != (imageIndex == 3 ? 87u : 696u))
+        const unsigned width = reader.Word(), height = reader.Word();
+        const unsigned scale = imageIndex == 3 ? 8 : 1;
+        if (width * scale != MapWidth || height * scale != MapHeight)
             throw std::runtime_error("This frontend supports standard 1920 x 696 terrain files.");
         const size_t size = static_cast<size_t>(width) * height * bits / 8;
-        std::vector<BYTE> pixels;
-        if (flags & 0x40)
-        {
-            pixels.reserve(size);
-            for (;;)
-            {
-                const unsigned command = reader.Byte();
-                if (!(command & 0x80))
-                {
-                    if (pixels.size() == size) throw std::runtime_error("Image exceeds its dimensions.");
-                    pixels.push_back(static_cast<BYTE>(command));
-                    continue;
-                }
-                unsigned length = (command >> 3) & 15;
-                unsigned distance = ((command << 8) | reader.Byte()) & 0x7ff;
-                if (!length && !distance) break;
-                if (length) { length += 2; ++distance; }
-                else length = reader.Byte() + 18;
-                if (!distance || distance > pixels.size() || length > size - pixels.size())
-                    throw std::runtime_error("Invalid compressed terrain image.");
-                while (length--) pixels.push_back(pixels[pixels.size() - distance]);
-            }
-            if (pixels.size() != size) throw std::runtime_error("Incomplete compressed terrain image.");
-        }
-        else
-        {
-            reader.Require(size);
-            if (imageIndex == 0)
-                pixels.assign(reader.bytes.begin() + reader.position, reader.bytes.begin() + reader.position + size);
-            reader.Skip(size);
-        }
+        const size_t offset = reader.position;
+        std::vector<BYTE> scratch;
+        const BYTE* pixels = ReadPixels(reader, size, (flags & 0x40) != 0, scratch);
         // Syroot saves embedded sizes as absolute stream positions. Other
         // writers use chunk lengths; both must describe exactly what we read.
         if (declaredEnd != reader.position && declaredEnd != reader.position - start)
             throw std::runtime_error("Incorrect terrain image size.");
-        if (imageIndex == 0)
+        if (foreground)
         {
-            for (BYTE pixel : pixels)
-                if (pixel > colors) throw std::runtime_error("Foreground index exceeds its palette.");
-            map.pixels.swap(pixels);
+            for (size_t i = 0; i < size; ++i)
+                if (pixels[i] > colors) throw std::runtime_error("Foreground index exceeds its palette.");
+            foreground->offset = offset;
+            foreground->compressed = (flags & 0x40) != 0;
+            map.foreground = std::move(foreground);
         }
     }
 
@@ -349,7 +393,7 @@ namespace
         Reader reader{ map.bytes };
         if (reader.Dword() != 0x1a444e4c || reader.Dword() != map.bytes.size())
             throw std::runtime_error("Not a complete Worms 2 LND terrain file.");
-        if (reader.Dword() != 1920 || reader.Dword() != 696)
+        if (reader.Dword() != MapWidth || reader.Dword() != MapHeight)
             throw std::runtime_error("This frontend supports standard 1920 x 696 terrain files.");
         unsigned border = reader.Dword();
         if (border > 1) throw std::runtime_error("Invalid cavern flag.");
@@ -359,7 +403,7 @@ namespace
         for (unsigned i = 0; i < spawns; ++i)
         {
             int32_t x = static_cast<int32_t>(reader.Dword()), y = static_cast<int32_t>(reader.Dword());
-            if ((x != -1 || y != -1) && (x < 0 || x >= 1920 || y < 0 || y >= 696))
+            if ((x != -1 || y != -1) && (x < 0 || x >= MapWidth || y < 0 || y >= MapHeight))
                 throw std::runtime_error("Object location is outside the map.");
         }
         reader.Dword(); // Native unknown field; preserve it in the original bytes.
@@ -381,8 +425,17 @@ namespace
         return wide;
     }
 
-    bool ChangeWater(Map& map, const std::wstring& name)
+    bool ChangeSettings(MapPtr& selection, bool cavern, const std::string& water)
     {
+        if (selection->cavern == cavern && selection->waterPath == water) return true;
+        if (water.size() > 255 || selection->waterOffset < 20 || selection->waterOffset > selection->bytes.size() ||
+            selection->waterOffset + 1 + water.size() > MaximumFileSize) return false;
+        selection = std::make_shared<Map>(*selection, cavern, water);
+        return true;
+    }
+    bool ChangeWater(MapPtr& selection, const std::wstring& name)
+    {
+        const Map& map = *selection;
         if (name.empty() || name.find_first_of(L"\\/") != std::wstring::npos) return false;
         if (_wcsicmp(name.c_str(), WaterName(map).c_str()) == 0) return true;
         BOOL substituted = FALSE;
@@ -392,18 +445,8 @@ namespace
         const size_t prefix = path.size();
         path.resize(prefix + length);
         WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, name.data(), static_cast<int>(name.size()), &path[prefix], length, nullptr, &substituted);
-        if (substituted || path.size() > 255 || std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 32; }) ||
-            map.waterOffset < 8 || map.waterOffset > map.bytes.size() || map.waterOffset + 1 + path.size() > MaximumFileSize) return false;
-        // The final LND field is a byte-length-prefixed path. Embedded IMG
-        // sizes precede it, so only the outer LND length needs updating.
-        std::vector<BYTE> bytes(map.bytes.begin(), map.bytes.begin() + map.waterOffset);
-        bytes.push_back(static_cast<BYTE>(path.size()));
-        bytes.insert(bytes.end(), path.begin(), path.end());
-        const uint32_t size = static_cast<uint32_t>(bytes.size());
-        memcpy(bytes.data() + 4, &size, sizeof(size));
-        map.bytes.swap(bytes);
-        map.waterPath.swap(path);
-        return true;
+        if (substituted || std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 32; })) return false;
+        return ChangeSettings(selection, map.cavern, path);
     }
 
     uint32_t Checksum(const std::vector<BYTE>& bytes);
@@ -430,7 +473,7 @@ namespace
 
     BYTE* image = nullptr;
     bool enabled = false, preparingLocal = false, launchFailed = false;
-    std::unique_ptr<Map> selected;
+    MapPtr selected;
     std::wstring lastDirectory;
     typedef void (__thiscall* NativeVoid)(void*);
     typedef int (__thiscall* NativeInit)(void*);
@@ -511,12 +554,12 @@ namespace
         uint32_t host = 0, revision = 0;
         HWND window = nullptr;
         MapIdentity incoming{}, complete{}, round{};
-        std::unique_ptr<Map> remote, roundMap;
+        MapPtr remote, roundMap;
         std::array<std::vector<uint32_t>, 2> acknowledgements;
         void* transport = nullptr;
         uint32_t source = 0;
         NetworkSend send = nullptr;
-        std::shared_ptr<const Map> outgoingMap;
+        MapPtr outgoingMap;
         MapIdentity outgoing{};
         std::deque<MapCheck> checks;
         std::vector<uint32_t> mapRecipients;
@@ -529,7 +572,7 @@ namespace
         MapIdentity alertStart{};
         void* deferredGoObject = nullptr;
         NativeVoid deferredGo = nullptr;
-        std::shared_ptr<const Map> startMap;
+        MapPtr startMap;
         MapIdentity startIdentity{};
         bool preparedGo = false, nativeGoSent = false;
         std::vector<BYTE> pendingGo;
@@ -548,7 +591,7 @@ namespace
         std::vector<uint32_t> goRecipients;
     } network;
     // Display-only snapshot: never used for publication, validation or ready ACKs.
-    std::shared_ptr<const Map> completedRoundMap;
+    MapPtr completedRoundMap;
     uint32_t completedRoundHost = 0;
     UINT_PTR networkTimer = 0;
     UINT_PTR alertTimer = 0;
@@ -780,9 +823,8 @@ namespace
     const Map* NetworkMap() { return network.round.size ? network.roundMap.get() : nullptr; }
     void RememberCompletedRound()
     {
-        const Map* map = network.joining ? NetworkMap() : nullptr;
-        completedRoundMap = map ? std::make_shared<Map>(*map) : nullptr;
-        completedRoundHost = map ? network.host : 0;
+        completedRoundMap = network.joining && NetworkMap() ? network.roundMap : nullptr;
+        completedRoundHost = completedRoundMap ? network.host : 0;
         network.leavingForMatch = true;
     }
 
@@ -1137,13 +1179,17 @@ namespace
         if (PacketType(packet, length) != MapAckPacketType) Trace("control queued", PacketType(packet, length), static_cast<uint32_t>(control.players.size()));
         network.controls.push_back(std::move(control)); StartNetworkTimer();
     }
-    MapIdentity OutgoingMap(const Map* map)
+    MapIdentity OutgoingMap(const MapPtr& map)
     {
-        if (network.outgoing.revision && ((!map && !network.outgoingMap) ||
-            (map && network.outgoingMap && map->bytes == network.outgoingMap->bytes &&
-                map->relativePath == network.outgoingMap->relativePath && map->sourceCrc == network.outgoingMap->sourceCrc &&
-                map->sourceSize == network.outgoingMap->sourceSize))) return network.outgoing;
-        network.outgoingMap = map ? std::make_shared<Map>(*map) : nullptr;
+        if (network.outgoing.revision && (map == network.outgoingMap ||
+            (map && network.outgoingMap && map->relativePath == network.outgoingMap->relativePath &&
+                map->sourceCrc == network.outgoingMap->sourceCrc && map->sourceSize == network.outgoingMap->sourceSize &&
+                map->bytes == network.outgoingMap->bytes)))
+        {
+            network.outgoingMap = map;
+            return network.outgoing;
+        }
+        network.outgoingMap = map;
         ClearMapAlerts(); network.mapRecipients.clear(); network.alertRecipients.clear(); network.alertStart = {};
         network.outgoing = {};
         network.outgoing.revision = ++network.revision;
@@ -1207,13 +1253,13 @@ namespace
         {
             WatchNetworkWindow(object);
             network.failed = false;
-            network.startMap = std::make_shared<Map>(*selected);
+            network.startMap = selected;
             if (!Publish(*network.startMap, GameDirectory() + L"\\Data\\land.dat"))
             {
                 network.failed = true; network.startMap.reset();
                 ShowErrorPopup(nullptr, network.window, L"Error saving Data\\land.dat", ImportCaption().c_str()); return;
             }
-            network.startIdentity = OutgoingMap(network.startMap.get());
+            network.startIdentity = OutgoingMap(network.startMap);
             // Recheck installed files for every start, including retries and
             // subsequent rounds. Delayed acknowledgements cannot release Go.
             network.startIdentity.revision = ++network.revision;
@@ -1331,7 +1377,7 @@ namespace
             const auto handler = network.deferredGo; void* object = network.deferredGoObject;
             network.deferredGo = nullptr; network.deferredGoObject = nullptr; network.preparedGo = true; network.nativeGoSent = false;
             network.goStarted = GetTickCount();
-            network.roundMap.reset(new Map(*network.startMap)); network.round = network.startIdentity;
+            network.roundMap = network.startMap; network.round = network.startIdentity;
             Trace("native Go enter", network.round.revision, network.round.crc);
             handler(object);
             Trace("native Go returned", network.round.revision, network.round.crc);
@@ -1396,7 +1442,7 @@ namespace
                 if (!network.source) return;
                 if (network.deferredGo || !network.pendingGo.empty() || QueuedGo()) return; // The already queued round remains frozen.
                 network.failed = false;
-                OutgoingMap(selected.get());
+                OutgoingMap(selected);
                 network.checks.clear(); // Coalesce rapid selection/style/water edits.
                 QueueMap(0, true);
             }
@@ -1425,7 +1471,7 @@ namespace
             if (control.packet.size() == sizeof(reply) && !memcmp(control.packet.data(), &reply, sizeof(reply))) return;
         QueueControl(image + 0x176a40, source, network.host, false, &reply, sizeof(reply), true);
     }
-    MapResult ResolveReference(const void* packet, uint32_t length, MapReference& reference, std::unique_ptr<Map>& resolved,
+    MapResult ResolveReference(const void* packet, uint32_t length, MapReference& reference, MapPtr& resolved,
         std::wstring* requiredPath = nullptr)
     {
         if (length < sizeof(reference)) return MapResult::Invalid;
@@ -1449,18 +1495,14 @@ namespace
             const DWORD attributes = GetFileAttributesW(path.c_str());
             if (attributes == INVALID_FILE_ATTRIBUTES)
                 return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? MapResult::Missing : MapResult::Invalid;
-            auto map = std::unique_ptr<Map>(new Map(LoadImported(relative)));
+            MapPtr map = std::make_shared<Map>(LoadImported(relative));
             Trace("local source hash actual/expected", map->sourceCrc, reference.sourceCrc);
             Trace("local source size actual/expected", map->sourceSize, reference.sourceSize);
             if (map->sourceSize != reference.sourceSize || map->sourceCrc != reference.sourceCrc) return MapResult::Different;
             const std::string water(data + reference.pathLength, reference.waterLength);
             if (std::any_of(water.begin(), water.end(), [](unsigned char c) { return c < 32; })) return MapResult::Invalid;
-            map->bytes.resize(map->waterOffset);
-            map->bytes.push_back(static_cast<BYTE>(water.size()));
-            map->bytes.insert(map->bytes.end(), water.begin(), water.end());
-            map->waterPath = water; map->cavern = reference.cavern != 0;
+            if (!ChangeSettings(map, reference.cavern != 0, water)) return MapResult::Invalid;
             const uint32_t size = static_cast<uint32_t>(map->bytes.size());
-            memcpy(map->bytes.data() + 4, &size, 4); memcpy(map->bytes.data() + 16, &reference.cavern, 4);
             const uint32_t crc = Checksum(map->bytes);
             Trace("local effective hash actual/expected", crc, identity.crc);
             if (size != identity.size || crc != identity.crc) return MapResult::Different;
@@ -1494,7 +1536,7 @@ namespace
             ClearCompletedRound();
             network.incoming = header.identity; network.complete = {}; network.remote.reset();
             network.failed = false;
-            std::unique_ptr<Map> resolved;
+            MapPtr resolved;
             std::wstring requiredPath;
             const auto result = ResolveReference(packet, length, reference, resolved, &requiredPath);
             if (result == MapResult::Ready)
@@ -1533,7 +1575,7 @@ namespace
             }
             if (!SameIdentity(identity, network.complete) || !network.remote) { Trace("Go missing map", identity.revision, network.complete.revision); return false; }
             network.failed = false;
-            network.roundMap.reset(new Map(*network.remote)); network.round = identity;
+            network.roundMap = network.remote; network.round = identity;
         }
         if (imported)
         {
@@ -1564,13 +1606,13 @@ namespace
                 network.acknowledgements = {};
                 network.controls.clear(); network.pendingGo.clear();
                 network.goRecipients.clear(); network.goStarted = GetTickCount();
-                network.roundMap.reset(network.preparedGo && network.startMap ? new Map(*network.startMap) : (selected ? new Map(*selected) : nullptr));
+                network.roundMap = network.preparedGo && network.startMap ? network.startMap : selected;
                 network.round = {};
                 if (network.roundMap)
                 {
                     network.round.size = static_cast<uint32_t>(network.roundMap->bytes.size());
                     if (!Publish(*network.roundMap, GameDirectory() + L"\\Data\\land.dat")) { network.failed = true; return; }
-                    network.round = network.preparedGo ? network.startIdentity : OutgoingMap(network.roundMap.get());
+                    network.round = network.preparedGo ? network.startIdentity : OutgoingMap(network.roundMap);
                     Trace("Go frozen local map", network.round.revision, network.round.crc);
                     if (!network.preparedGo)
                     {
@@ -1624,7 +1666,7 @@ namespace
             // A late join first needs the native snapshot to establish its host ID.
             if (!broadcast && type == 5 && network.hosting)
             {
-                OutgoingMap(network.deferredGo && network.startMap ? network.startMap.get() : selected.get());
+                OutgoingMap(network.deferredGo && network.startMap ? network.startMap : selected);
                 QueueMap(target, false);
             }
         }
@@ -1824,11 +1866,11 @@ namespace
     }
     RECT MapRectangle(RECT bounds)
     {
-        int width = bounds.right - bounds.left, height = MulDiv(width, 696, 1920);
+        int width = bounds.right - bounds.left, height = MulDiv(width, MapHeight, MapWidth);
         if (height > bounds.bottom - bounds.top)
         {
             height = bounds.bottom - bounds.top;
-            width = MulDiv(height, 1920, 696);
+            width = MulDiv(height, MapWidth, MapHeight);
         }
         const int x = bounds.left + (bounds.right - bounds.left - width) / 2;
         const int y = bounds.top + (bounds.bottom - bounds.top - height) / 2;
@@ -2059,6 +2101,66 @@ namespace
     constexpr RGBQUAD PreviewAir = { 255, 160, 0, 0 };
     constexpr COLORREF PreviewBackground = RGB(PreviewAir.rgbRed, PreviewAir.rgbGreen, PreviewAir.rgbBlue);
 
+    const BYTE* ForegroundPixels(const Map& map, std::vector<BYTE>& scratch)
+    {
+        Reader reader{ map.bytes, map.foreground->offset };
+        return ReadPixels(reader, MapWidth * MapHeight, map.foreground->compressed, scratch);
+    }
+
+    Preview Downscale(const Map& map, int width, int height)
+    {
+        std::vector<BYTE> scratch;
+        const BYTE* pixels = ForegroundPixels(map, scratch);
+        auto palette = map.foreground->palette;
+        palette[0] = PreviewAir;
+        Preview result{ width, height };
+        result.pixels.resize(width * height);
+        // Integrate each destination pixel's footprint in RGB, including air.
+        // Measure X in 1/width and Y in 1/height source pixels so fractional
+        // edge coverage is exact even at non-integer DPI scaling ratios.
+        constexpr unsigned area = MapWidth * MapHeight;
+        for (int y = 0; y < height; ++y)
+        {
+            const int top = y * MapHeight, bottom = top + MapHeight;
+            for (int x = 0; x < width; ++x)
+            {
+                const int left = x * MapWidth, right = left + MapWidth;
+                unsigned red = 0, green = 0, blue = 0;
+                for (int sy = top / height; sy * height < bottom; ++sy)
+                {
+                    const int dy = std::min(bottom, (sy + 1) * height) - std::max(top, sy * height);
+                    const BYTE* row = pixels + sy * MapWidth;
+                    for (int sx = left / width; sx * width < right; ++sx)
+                    {
+                        const int dx = std::min(right, (sx + 1) * width) - std::max(left, sx * width);
+                        const unsigned weight = dx * dy;
+                        const auto& color = palette[row[sx]];
+                        red += weight * color.rgbRed;
+                        green += weight * color.rgbGreen;
+                        blue += weight * color.rgbBlue;
+                    }
+                }
+                result.pixels[y * width + x] = RGBQUAD{
+                    static_cast<BYTE>((blue + area / 2) / area),
+                    static_cast<BYTE>((green + area / 2) / area),
+                    static_cast<BYTE>((red + area / 2) / area), 0 };
+            }
+        }
+        return result;
+    }
+
+    const Preview& CachedPreview(const Map& map, int width, int height)
+    {
+        auto& cache = map.foreground->previews;
+        if (cache[0].width != width || cache[0].height != height)
+        {
+            if (cache[1].width != width || cache[1].height != height)
+                cache[1] = Downscale(map, width, height);
+            std::swap(cache[0], cache[1]);
+        }
+        return cache[0];
+    }
+
     void PaintPreview(HWND window, HDC dc, bool fit = false)
     {
         RECT rect{};
@@ -2067,21 +2169,41 @@ namespace
         FillRect(dc, &rect, background);
         DeleteObject(background);
         const Map* map = PreviewMap();
-        if (!map) return;
-        struct { BITMAPINFOHEADER header; RGBQUAD colors[256]; } info{};
-        info.header.biSize = sizeof(BITMAPINFOHEADER);
-        info.header.biWidth = 1920;
-        info.header.biHeight = -696; // IMG pixels are top-down.
-        info.header.biPlanes = 1;
-        info.header.biBitCount = 8;
-        info.header.biClrUsed = 256;
-        memcpy(info.colors, map->palette.data(), sizeof(info.colors));
-        // Index zero is empty terrain. Override only the display palette.
-        info.colors[0] = PreviewAir;
-        SetStretchBltMode(dc, COLORONCOLOR);
+        if (!map || !map->foreground) return;
         const RECT picture = fit ? MapRectangle(rect) : rect;
-        StretchDIBits(dc, picture.left, picture.top, picture.right - picture.left, picture.bottom - picture.top,
-            0, 0, 1920, 696, map->pixels.data(), reinterpret_cast<BITMAPINFO*>(&info), DIB_RGB_COLORS, SRCCOPY);
+        const int width = picture.right - picture.left, height = picture.bottom - picture.top;
+        if (width <= 0 || height <= 0) return;
+        try
+        {
+            if (width <= MapWidth && height <= MapHeight && (width < MapWidth || height < MapHeight))
+            {
+                const auto& preview = CachedPreview(*map, width, height);
+                BITMAPINFO info{};
+                info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                info.bmiHeader.biWidth = width;
+                info.bmiHeader.biHeight = -height;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                SetDIBitsToDevice(dc, picture.left, picture.top, width, height, 0, 0, 0, height,
+                    preview.pixels.data(), &info, DIB_RGB_COLORS);
+                return;
+            }
+            // At native size or larger, use the indexed source directly.
+            std::vector<BYTE> scratch;
+            struct { BITMAPINFOHEADER header; RGBQUAD colors[256]; } info{};
+            info.header.biSize = sizeof(BITMAPINFOHEADER);
+            info.header.biWidth = MapWidth;
+            info.header.biHeight = -MapHeight;
+            info.header.biPlanes = 1;
+            info.header.biBitCount = 8;
+            info.header.biClrUsed = 256;
+            memcpy(info.colors, map->foreground->palette.data(), sizeof(info.colors));
+            info.colors[0] = PreviewAir;
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchDIBits(dc, picture.left, picture.top, width, height, 0, 0, MapWidth, MapHeight,
+                ForegroundPixels(*map, scratch), reinterpret_cast<BITMAPINFO*>(&info), DIB_RGB_COLORS, SRCCOPY);
+        }
+        catch (const std::exception&) { OutputDebugStringA("fkSettings: Could not render map preview.\n"); }
     }
 
     void __fastcall DrawReadonlyPreview(void* object, void*)
@@ -2189,7 +2311,7 @@ namespace
         if (!GetOpenFileNameW(&dialog)) return;
         try
         {
-            std::unique_ptr<Map> next(new Map(LoadImported(RelativeImportPath(path))));
+            MapPtr next = std::make_shared<Map>(LoadImported(RelativeImportPath(path)));
             if (!Publish(*next, GameDirectory() + L"\\Data\\land.dat"))
                 throw std::runtime_error("Error saving Data\\land.dat");
             selected.swap(next);
@@ -2211,7 +2333,7 @@ namespace
             HWND water = GetDlgItem(window, WaterId);
             const LRESULT index = SendMessageW(water, CB_GETCURSEL, 0, 0);
             if (index != CB_ERR && index != page->customWater)
-                ChangeWater(*selected, ComboText(water, index));
+                ChangeWater(selected, ComboText(water, index));
             RefreshAll();
             SelectionChanged();
             return 0; // Changing water never regenerates the imported terrain.
@@ -2221,9 +2343,7 @@ namespace
             const LRESULT style = SendDlgItemMessageW(window, LevelStyleId, CB_GETCURSEL, 0, 0);
             if (style != CB_ERR && (style == page->styleOptions[0] || style == page->styleOptions[1]))
             {
-                selected->cavern = style == page->styleOptions[1];
-                const uint32_t border = selected->cavern ? 1 : 0;
-                memcpy(selected->bytes.data() + 16, &border, sizeof(border));
+                ChangeSettings(selected, style == page->styleOptions[1], selected->waterPath);
                 RefreshAll();
                 SelectionChanged();
             }
@@ -2273,7 +2393,7 @@ namespace
         MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&generate), 2);
         previewBounds.right = saveAs.right;
         previewBounds.bottom = generate.bottom;
-        previewBounds.top = previewBounds.bottom - MulDiv(previewBounds.right - previewBounds.left, 696, 1920);
+        previewBounds.top = previewBounds.bottom - MulDiv(previewBounds.right - previewBounds.left, MapHeight, MapWidth);
         const LONG labelHeight = Units(window, 0, 0, 0, 10).bottom, gap = Units(window, 0, 0, 0, 2).bottom;
         const RECT labelBounds{ previewBounds.left, previewBounds.top - gap - labelHeight, previewBounds.right, previewBounds.top - gap };
         // Keep the heading in place while adding space below it for the image.

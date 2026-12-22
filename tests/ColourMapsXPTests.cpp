@@ -55,7 +55,7 @@ int wmain(int argc, wchar_t** argv)
             if (!CM::Publish(map, local)) throw std::runtime_error("stage XP installed map");
             CM::MapIdentity identity; identity.revision = 1; identity.size = static_cast<uint32_t>(map.bytes.size()); identity.crc = CM::Checksum(map.bytes);
             auto packet = CM::ReferencePacket(&map, identity);
-            CM::MapReference reference; std::unique_ptr<CM::Map> resolved;
+            CM::MapReference reference; CM::MapPtr resolved;
             if (packet.size() >= 1200 || CM::ResolveReference(packet.data(), static_cast<uint32_t>(packet.size()), reference, resolved) != CM::MapResult::Ready ||
                 !resolved || resolved->bytes != map.bytes) throw std::runtime_error("XP installed map validation/publication");
             printf("PASS: XP toolset validates Birthday from its installed path using %u metadata bytes\n", static_cast<unsigned>(packet.size()));
@@ -64,8 +64,11 @@ int wmain(int argc, wchar_t** argv)
             const HWND nativePreview = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_GRAYFRAME,
                 10, 10, 200, 80, lobby, reinterpret_cast<HMENU>(1207), GetModuleHandleW(nullptr), nullptr);
             const LONG_PTR nativeProcedure = GetWindowLongPtrW(nativePreview, GWLP_WNDPROC);
-            CM::network.joining = true; CM::network.remote = std::move(resolved);
-            CM::network.remote->pixels.assign(1920 * 696, 1);
+            CM::network.joining = true;
+            if (resolved->foreground->compressed) throw std::runtime_error("Expected raw Birthday foreground");
+            auto bytes = resolved->bytes;
+            std::fill_n(bytes.data() + resolved->foreground->offset, 1920 * 696, BYTE{ 1 });
+            CM::network.remote = std::make_shared<CM::Map>(CM::Parse(std::move(bytes)));
             if (!lobby || !nativePreview || !CM::AttachGamePreview(lobby, 1207) || CM::gamePreviews.size() != 1 ||
                 CM::gamePreviews.front().nativeWindow != nativePreview || GetWindowLongPtrW(nativePreview, GWLP_WNDPROC) != nativeProcedure)
                 throw std::runtime_error("XP preview overlay preserves native control procedure");
@@ -77,7 +80,7 @@ int wmain(int argc, wchar_t** argv)
             void* pixels = nullptr; HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
             HGDIOBJ previous = SelectObject(dc, bitmap);
             SendMessageW(CM::gamePreviews.front().window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-            const auto color = CM::network.remote->palette[1];
+            const auto color = CM::network.remote->foreground->palette[1];
             if (GetPixel(dc, 100, 40) != RGB(color.rgbRed, color.rgbGreen, color.rgbBlue) ||
                 GetWindowLongPtrW(nativePreview, GWLP_WNDPROC) != reinterpret_cast<LONG_PTR>(DefWindowProcW))
                 throw std::runtime_error("XP overlay paints after native preview detachment");
