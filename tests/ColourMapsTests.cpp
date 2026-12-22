@@ -126,18 +126,20 @@ static std::vector<BYTE> ExtendedTerrain(unsigned width, unsigned height, unsign
 static void ExtendedMapsTests()
 {
     Check(CM::MaximumFileSize == 32 * 1024 * 1024 && ExtendedMaps::Supported(7680, 2784) &&
-        ExtendedMaps::Supported(640, 480), "inclusive 4x dimensions and 32 MiB file limit");
-    for (unsigned w : {0u, 632u, 1921u, 7688u, UINT32_MAX})
+        ExtendedMaps::Supported(1920, 696), "inclusive standard to 4x dimensions and 32 MiB file limit");
+    for (unsigned w : {0u, 1912u, 1921u, 7688u, UINT32_MAX})
         Check(!ExtendedMaps::Supported(w, 696), "invalid width");
-    for (unsigned h : {0u, 472u, 697u, 2792u, UINT32_MAX})
+    for (unsigned h : {0u, 688u, 697u, 2792u, UINT32_MAX})
         Check(!ExtendedMaps::Supported(1920, h), "invalid height");
     Check(Rejected(std::vector<BYTE>(CM::MaximumFileSize + 1)), "oversized file rejected");
-    auto invalid = ExtendedTerrain(640, 480);
-    Put(invalid, 24, 640); Check(Rejected(invalid), "spawn outside custom map rejected");
-    Put(invalid, 24, 639);
-    invalid[invalid.size() - 2 - 10 * 60 - 4]++; // Width of final IMG.
+    Check(Rejected(ExtendedTerrain(640, 480)) && Rejected(ExtendedTerrain(1912, 704)) &&
+        Rejected(ExtendedTerrain(2304, 688)), "neither dimension may fall below standard size");
+    auto invalid = ExtendedTerrain(1920, 704);
+    Put(invalid, 24, 1920); Check(Rejected(invalid), "spawn outside custom map rejected");
+    Put(invalid, 24, 1919);
+    invalid[invalid.size() - 2 - 30 * 88 - 4]++; // Width of final IMG.
     Check(Rejected(invalid), "incorrect eighth-scale mask dimensions rejected");
-    invalid = ExtendedTerrain(640, 480, 1);
+    invalid = ExtendedTerrain(1920, 704, 1);
     invalid[28 + 18 * 8 + 20] = 0x88;
     Check(Rejected(invalid), "compressed image cannot copy bytes from its header");
     // 375 mask pixels occupy 47 bytes on each of 125 rows.
@@ -147,9 +149,9 @@ static void ExtendedMapsTests()
     RECT box{0, 0, 384, 200};
     RECT fitted = CM::MapRectangle(box, wide);
     Check(fitted.top == 65 && fitted.bottom == 135, "wide preview centres vertically");
-    auto tall = CM::Parse(ExtendedTerrain(640, 2784));
+    auto tall = CM::Parse(ExtendedTerrain(1920, 2784));
     fitted = CM::MapRectangle(box, tall);
-    Check(fitted.top == 0 && fitted.bottom == 200 && fitted.left == 169 && fitted.right == 215,
+    Check(fitted.top == 0 && fitted.bottom == 200 && fitted.left == 123 && fitted.right == 261,
         "height-limited preview centres horizontally");
     Check(CM::Parse(ExtendedTerrain(3840, 1392, 15)).bytes == ExtendedTerrain(3840, 1392), "2x terrain");
 
@@ -683,9 +685,9 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     }
     Check(CM::selected->bytes == sourceBytes && memcmp(&CM::selected->foreground->palette[0], &sourceAir, sizeof(sourceAir)) == 0,
         "preview background does not modify source bytes or palette");
-    for (const auto width : {640u, 2304u})
+    for (const auto width : {1920u, 3840u})
     {
-        CM::selected = std::make_shared<CM::Map>(CM::Parse(ExtendedTerrain(width, 480)));
+        CM::selected = std::make_shared<CM::Map>(CM::Parse(ExtendedTerrain(width, 960)));
         CM::RefreshAll();
         RECT bounds{}; GetWindowRect(gamePreview, &bounds);
         Check(EqualRect(&bounds, &originalGameBounds), "Game controls keeps its full box during selection");

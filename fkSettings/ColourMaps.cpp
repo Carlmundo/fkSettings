@@ -432,7 +432,7 @@ namespace
             throw std::runtime_error("Not a complete Worms 2 LND terrain file.");
         const unsigned width = reader.Dword(), height = reader.Dword();
         if (!ExtendedMaps::Supported(width, height))
-            throw std::runtime_error("Terrain dimensions must be multiples of 8, from 640 x 480 to 7680 x 2784 pixels.");
+            throw std::runtime_error("Terrain dimensions must be multiples of 8, from 1920 x 696 to 7680 x 2784 pixels.");
         map.width = static_cast<int>(width);
         map.height = static_cast<int>(height);
         unsigned border = reader.Dword();
