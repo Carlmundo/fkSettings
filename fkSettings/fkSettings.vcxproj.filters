@@ -40,6 +40,7 @@
     <ClInclude Include="DpiScale.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMaps.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ColourMapsStrings.h"><Filter>Headers</Filter></ClInclude>
+    <ClInclude Include="ExtendedMaps.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="SecretWeaponsStrings.h">
       <Filter>Headers</Filter>
     </ClInclude>

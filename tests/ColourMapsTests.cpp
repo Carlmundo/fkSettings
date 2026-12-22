@@ -83,6 +83,119 @@ static bool Rejected(std::vector<BYTE> bytes)
     try { CM::Parse(std::move(bytes)); return false; }
     catch (const std::exception&) { return true; }
 }
+// Generate a complete LND with a location at the far edge, a white foreground
+// and three bit-packed masks. Each layer can be compressed independently.
+static std::vector<BYTE> ExtendedTerrain(unsigned width, unsigned height, unsigned compressed = 0)
+{
+    std::vector<BYTE> bytes(28 + 18 * 8);
+    Put(bytes, 0, 0x1a444e4c);
+    Put(bytes, 8, width); Put(bytes, 12, height); Put(bytes, 20, 18);
+    Put(bytes, 24, width - 1); Put(bytes, 28, height - 1);
+    for (unsigned layer = 0; layer < 4; ++layer)
+    {
+        const unsigned w = layer == 3 ? width / 8 : width, h = layer == 3 ? height / 8 : height;
+        const size_t start = bytes.size();
+        bytes.insert(bytes.end(), { 'I', 'M', 'G', 0x1a, 0, 0, 0, 0, 0 });
+        if (layer == 0) bytes.insert(bytes.end(), { 8, 0x80, 1, 0, 255, 255, 255 });
+        else bytes.insert(bytes.end(), { 1, 0 });
+        bytes.push_back(static_cast<BYTE>(w)); bytes.push_back(static_cast<BYTE>(w >> 8));
+        bytes.push_back(static_cast<BYTE>(h)); bytes.push_back(static_cast<BYTE>(h >> 8));
+        const unsigned count = (layer == 0 ? w : (w + 7) / 8) * h;
+        if (compressed & (1u << layer))
+        {
+            bytes[start + 10] |= 0x40;
+            bytes.push_back(1);
+            unsigned remaining = count - 1;
+            while (remaining >= 18)
+            {
+                const unsigned n = std::min(273u, remaining);
+                bytes.insert(bytes.end(), { 0x80, 1, static_cast<BYTE>(n - 18) });
+                remaining -= n;
+            }
+            bytes.insert(bytes.end(), remaining, 1);
+            bytes.insert(bytes.end(), { 0x80, 0 });
+        }
+        else bytes.insert(bytes.end(), count, 1);
+        Put(bytes, start + 4, static_cast<uint32_t>(bytes.size()));
+    }
+    bytes.insert(bytes.end(), { 0, 0 });
+    Put(bytes, 4, static_cast<uint32_t>(bytes.size()));
+    return bytes;
+}
+
+static void ExtendedMapsTests()
+{
+    Check(CM::MaximumFileSize == 32 * 1024 * 1024 && ExtendedMaps::Supported(7680, 2784) &&
+        ExtendedMaps::Supported(640, 480), "inclusive 4x dimensions and 32 MiB file limit");
+    for (unsigned w : {0u, 632u, 1921u, 7688u, UINT32_MAX})
+        Check(!ExtendedMaps::Supported(w, 696), "invalid width");
+    for (unsigned h : {0u, 472u, 697u, 2792u, UINT32_MAX})
+        Check(!ExtendedMaps::Supported(1920, h), "invalid height");
+    Check(Rejected(std::vector<BYTE>(CM::MaximumFileSize + 1)), "oversized file rejected");
+    auto invalid = ExtendedTerrain(640, 480);
+    Put(invalid, 24, 640); Check(Rejected(invalid), "spawn outside custom map rejected");
+    Put(invalid, 24, 639);
+    invalid[invalid.size() - 2 - 10 * 60 - 4]++; // Width of final IMG.
+    Check(Rejected(invalid), "incorrect eighth-scale mask dimensions rejected");
+    invalid = ExtendedTerrain(640, 480, 1);
+    invalid[28 + 18 * 8 + 20] = 0x88;
+    Check(Rejected(invalid), "compressed image cannot copy bytes from its header");
+    // 375 mask pixels occupy 47 bytes on each of 125 rows.
+    auto odd = CM::Parse(ExtendedTerrain(3000, 1000, 2));
+    Check(odd.bytes == ExtendedTerrain(3000, 1000), "partly compressed terrain and padded mask rows");
+    auto wide = CM::Parse(ExtendedTerrain(3840, 696));
+    RECT box{0, 0, 384, 200};
+    RECT fitted = CM::MapRectangle(box, wide);
+    Check(fitted.top == 65 && fitted.bottom == 135, "wide preview centres vertically");
+    auto tall = CM::Parse(ExtendedTerrain(640, 2784));
+    fitted = CM::MapRectangle(box, tall);
+    Check(fitted.top == 0 && fitted.bottom == 200 && fitted.left == 169 && fitted.right == 215,
+        "height-limited preview centres horizontally");
+    Check(CM::Parse(ExtendedTerrain(3840, 1392, 15)).bytes == ExtendedTerrain(3840, 1392), "2x terrain");
+
+    CM::Map source;
+    source.bytes = ExtendedTerrain(7680, 2784, 15);
+    {
+        auto map = CM::Parse(source.bytes);
+        std::vector<BYTE> scratch;
+        Check(map.bytes == ExtendedTerrain(7680, 2784) && !map.foreground->compressed &&
+            CM::ForegroundPixels(map, scratch) == map.bytes.data() + map.foreground->offset && scratch.empty(),
+            "4x compressed terrain unpacks once into native rows");
+        const RECT hosting = CM::MapRectangle({0, 0, 310, 159}, map);
+        Check(hosting.top == 23 && hosting.bottom == 135, "4x hosting preview splits odd vertical padding");
+        const auto& preview = CM::CachedPreview(map, 310, 112);
+        Check(std::all_of(preview.pixels.begin(), preview.pixels.end(), [](RGBQUAD c) {
+            return c.rgbRed == 255 && c.rgbGreen == 255 && c.rgbBlue == 255;
+        }), "4x white preview does not overflow channel sums");
+        const auto onePixel = CM::Downscale(map, 1, 1).pixels.front();
+        Check(onePixel.rgbRed == 255 && onePixel.rgbGreen == 255 && onePixel.rgbBlue == 255,
+            "even a single preview pixel can integrate the full 4x area");
+    }
+    const std::wstring name = L"extended-fixture.dat";
+    const auto file = CM::ImportedPath(name);
+    Check(!std::filesystem::exists(file) && CM::Publish(source, file), "stage compressed 4x import");
+    CM::MapPtr map = std::make_shared<CM::Map>(CM::LoadImported(name));
+    const auto foreground = map->foreground;
+    Check(map->sourceSize == source.bytes.size() && map->sourceCrc == CM::Checksum(source.bytes) &&
+        map->bytes.size() > 25 * 1024 * 1024, "source and published identities are independent");
+    Check(CM::ChangeSettings(map, true, "Data\\Water\\Blue") && map->width == 7680 && map->height == 2784 &&
+        map->foreground == foreground, "water and border edits preserve extended dimensions and previews");
+    const auto packet = CM::ReferencePacket(map.get(), CM::OutgoingMap(map));
+    const auto directory = std::filesystem::path(CM::GameDirectory()) / L"Data";
+    Check(std::filesystem::create_directory(directory), "isolated 4x publication directory");
+    CM::MapReference reference; CM::MapPtr resolved;
+    Check(packet.size() < 1200 && CM::ResolveReference(packet.data(), static_cast<uint32_t>(packet.size()),
+        reference, resolved) == CM::MapResult::Ready && resolved && resolved->bytes == map->bytes &&
+        CM::Load((directory / L"land.dat").c_str()).bytes == map->bytes &&
+        std::filesystem::file_size(file) == source.bytes.size(), "joiner publishes 4x terrain, preserving compressed import");
+    CM::ResetNetwork();
+    std::filesystem::remove(directory / L"land.dat");
+    std::filesystem::remove(directory);
+    std::filesystem::remove(file);
+    puts("PASS: ExtendedMaps 4x multiplayer reference, settings and publication");
+    puts("PASS: ExtendedMaps dimensions, masks, compressed layers and 4x preview colour and placement");
+}
+
 static void ParserTests(const CM::Map& map)
 {
     std::vector<BYTE> scratch;
@@ -97,9 +210,8 @@ static void ParserTests(const CM::Map& map)
     auto bytes = map.bytes;
     bytes[0] = 'G'; Check(Rejected(bytes), "wrong signature rejected");
     bytes = map.bytes; Put(bytes, 4, 0); Check(Rejected(bytes), "wrong declared file size rejected");
-    Check(CM::MaximumFileSize == 8 * 1024 * 1024, "colour map file limit is still 8 MiB");
-    bytes = map.bytes; Put(bytes, 8, 1928); Check(Rejected(bytes), "width above 1920 rejected");
-    bytes = map.bytes; Put(bytes, 12, 704); Check(Rejected(bytes), "height above 696 rejected");
+    bytes = map.bytes; Put(bytes, 8, 1928); Check(Rejected(bytes), "mismatched terrain width rejected");
+    bytes = map.bytes; Put(bytes, 12, 704); Check(Rejected(bytes), "mismatched terrain height rejected");
     bytes = map.bytes; Put(bytes, 16, 2); Check(Rejected(bytes), "invalid cavern flag rejected");
     bytes = map.bytes; Put(bytes, 20, 0xffffffff); Check(Rejected(bytes), "unbounded location count rejected");
     bytes = map.bytes; Put(bytes, 24, 1920); Check(Rejected(bytes), "invalid object coordinate rejected");
@@ -529,17 +641,20 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     CM::selected = PreviewFixture(map, color);
     CM::PaintPreview(CM::pages[0]->preview, dc);
     RECT previewRect{}; GetClientRect(CM::pages[0]->preview, &previewRect);
-    auto checkPicture = [&](HWND pictureWindow) {
+    auto checkPicture = [&](HWND pictureWindow, COLORREF expected) {
         RECT size{}; GetClientRect(pictureWindow, &size);
-        Check(abs(size.bottom - MulDiv(size.right, 696, 1920)) <= 1, "preview control follows map aspect ratio");
-        const COLORREF expected = RGB(color.rgbRed, color.rgbGreen, color.rgbBlue);
+        const RECT picture = CM::MapRectangle(size, *CM::selected);
+        Check(abs(picture.left - (size.right - picture.right)) <= 1 &&
+            abs(picture.top - (size.bottom - picture.bottom)) <= 1, "map is centred on both axes");
         const auto& cached = CM::selected->foreground->previews.front();
-        Check(cached.width == size.right && cached.height == size.bottom, "cache uses actual preview box dimensions");
+        Check(cached.width == picture.right - picture.left && cached.height == picture.bottom - picture.top,
+            "cache contains only the fitted image");
         for (int y = 0; y < size.bottom; ++y)
             for (int x = 0; x < size.right; ++x)
-                Check(GetPixel(dc, x, y) == expected, "entire preview is image, without text or letterbox borders");
+                Check(GetPixel(dc, x, y) == (PtInRect(&picture, POINT{x, y}) ? expected : CM::PreviewBackground),
+                    "preview shows the full terrain surrounded by blue");
     };
-    checkPicture(CM::pages[0]->preview);
+    checkPicture(CM::pages[0]->preview, RGB(color.rgbRed, color.rgbGreen, color.rgbBlue));
     Check(GetPixel(dc, previewRect.right / 2, previewRect.bottom / 2) == RGB(color.rgbRed, color.rgbGreen, color.rgbBlue),
         "indexed preview uses the imported RGB palette");
     HWND gamePreview = GetDlgItem(gameControls, 1262);
@@ -547,7 +662,7 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     memset(pixels, 0, 600 * 300 * 4);
     SendMessageW(gamePreview, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
     GetClientRect(gamePreview, &previewRect);
-    checkPicture(gamePreview);
+    checkPicture(gamePreview, RGB(color.rgbRed, color.rgbGreen, color.rgbBlue));
     Check(GetPixel(dc, previewRect.right / 2, previewRect.bottom / 2) == RGB(color.rgbRed, color.rgbGreen, color.rgbBlue),
         "switching to Game controls paints the current imported palette");
     auto nextColor = color; nextColor.rgbRed ^= 0xff;
@@ -568,6 +683,19 @@ static void EditorTests(const char* frontend, const CM::Map& map)
     }
     Check(CM::selected->bytes == sourceBytes && memcmp(&CM::selected->foreground->palette[0], &sourceAir, sizeof(sourceAir)) == 0,
         "preview background does not modify source bytes or palette");
+    for (const auto width : {640u, 2304u})
+    {
+        CM::selected = std::make_shared<CM::Map>(CM::Parse(ExtendedTerrain(width, 480)));
+        CM::RefreshAll();
+        RECT bounds{}; GetWindowRect(gamePreview, &bounds);
+        Check(EqualRect(&bounds, &originalGameBounds), "Game controls keeps its full box during selection");
+        for (HWND pictureWindow : { CM::pages[0]->preview, gamePreview })
+        {
+            memset(pixels, 0, 600 * 300 * 4);
+            SendMessageW(pictureWindow, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+            checkPicture(pictureWindow, RGB(255, 255, 255));
+        }
+    }
     CM::selected = realMap;
     SelectObject(dc, previous); DeleteObject(bitmap); DeleteDC(dc);
     CM::network.joining = true; CM::network.remote.reset(new CM::Map(*CM::selected)); CM::RefreshAll();
@@ -1826,7 +1954,7 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
                     Check(attached.nativeWindow == preview && attached.window != preview && GetParent(attached.window) == preview,
                         "joining colour preview is an owned overlay instead of a native-control subclass");
                     RECT bounds{}; GetClientRect(attached.window, &bounds);
-                    const RECT picture = CM::MapRectangle(bounds);
+                    const RECT picture = CM::MapRectangle(bounds, *CM::PreviewMap());
                     Check(abs((picture.bottom - picture.top) * 1920 - (picture.right - picture.left) * 696) <= 1920,
                         "joining overlay preserves imported aspect ratio inside native bounds");
                     Check(GetWindowLongPtrW(preview, GWLP_WNDPROC) == nativeProcedure && GetWindowLongW(preview, GWL_STYLE) == style &&
@@ -1842,17 +1970,17 @@ static void JoiningPreviewTests(const char* frontend, const CM::Map& sample)
                     if (i == 1)
                     {
                         const LONG height = picture.bottom - picture.top;
-                        const LONG top = round ? picture.top : bounds.bottom - height;
+                        const LONG top = (bounds.bottom - height) / 2;
                         const LONG x = bounds.right / 2;
                         auto checkPlacement = [&]() {
                             Check(GetPixel(dc, x, top) == colors[i] && GetPixel(dc, x, top + height - 1) == colors[i] &&
                                 (!top || GetPixel(dc, x, top - 1) == CM::PreviewBackground) &&
                                 (top + height == bounds.bottom || GetPixel(dc, x, top + height) == CM::PreviewBackground),
-                                "Join Game aligns terrain to the bottom while results stay centred");
+                                "Join Game and results centre the terrain in the blue preview");
                         };
                         checkPlacement();
                         std::fill_n(static_cast<uint32_t*>(pixels), 600 * 300, 0x00333333);
-                        CM::PaintPreview(preview, dc, true); // Native redraw bypasses the overlay.
+                        CM::PaintPreview(preview, dc); // Native redraw bypasses the overlay.
                         checkPlacement();
                     }
                 }
@@ -2107,7 +2235,7 @@ static void NetworkRoundPreviewTests(BYTE* frontend, const char* path, const CM:
                 Check(bitmap != nullptr, "create network results paint surface");
                 HGDIOBJ previous = SelectObject(dc, bitmap);
                 RECT bounds{}; GetClientRect(overlay, &bounds);
-                const RECT picture = CM::MapRectangle(bounds);
+                const RECT picture = CM::MapRectangle(bounds, *CM::PreviewMap());
                 Check(abs((picture.bottom - picture.top) * 1920 - (picture.right - picture.left) * 696) <= 1920,
                     "network Chat area preview preserves map aspect ratio");
                 for (unsigned tab = 0; tab < 3; ++tab)
@@ -2174,16 +2302,16 @@ static void ResultsMapUpdateTests(BYTE* frontend, const char* path, const CM::Ma
         Check(hostPreview != nullptr, "Hosting Game has its own preview control");
         std::array<BYTE, 0xac> lobbyObject{}; memcpy(lobbyObject.data() + 28, &lobby, 4);
         CM::WatchNetworkWindow(lobbyObject.data());
-        Check(CM::gamePreviews.size() == 1 && CM::gamePreviews.front().nativeWindow == hostPreview &&
-            CM::gamePreviews.front().alignBottom, "Hosting Game attaches a bottom-aligned colour preview");
+        Check(CM::gamePreviews.size() == 1 && CM::gamePreviews.front().nativeWindow == hostPreview,
+            "Hosting Game attaches its colour preview");
         CM::RememberCompletedRound(); DestroyWindow(lobby);
         Check(!CM::network.send && !CM::network.hosting, "native host lobby destruction drops remembered send callback");
         HWND results = CreateDialogParamW(resources, MAKEINTRESOURCEW(245), parent, DialogProc, 0);
         std::array<BYTE, 0xac> object{}; memcpy(object.data() + 28, &results, 4);
         mapPackets.clear(); mapTargets.clear();
         Check(reinterpret_cast<CM::NativeInit>(frontend + 0x611a6)(object.data()) == 1, "initialize actual host results hook after old lobby closes");
-        Check(CM::gamePreviews.size() == 1 && !CM::gamePreviews.front().alignBottom,
-            "host results stay centred after leaving Hosting Game");
+        Check(CM::gamePreviews.size() == 1 && CM::gamePreviews.front().nativeWindow == GetDlgItem(results, 1207),
+            "host results use their own preview after leaving Hosting Game");
         Check(!CM::network.send && CM::network.transport == frontend + 0x176a40 && CM::network.source == 10 &&
             CM::network.checks.size() == 1 && CM::network.outgoing.revision > 40,
             "results initialization queues current map before any native send or Start click");
@@ -2445,15 +2573,16 @@ int main(int argc, char** argv)
             Check(CM::ReferencePacket(&map, id).size() < 1200, "every map selection has a small fixed metadata footprint");
             if (entry.path().filename() == L"Birthday.dat") Check(CM::Checksum(map.bytes) == 0x3a3314b7,
                 "Birthday retains its independently verified complete-file checksum");
-            if (!sample) sample.reset(new CM::Map(map));
+            if (!sample && !map.IsExtended()) sample.reset(new CM::Map(map));
             ++count;
         }
-        Check(sample != nullptr, "found sample terrain");
+        Check(sample != nullptr, "found a standard terrain for legacy fixtures");
         printf("PASS: all %u supplied terrain files load with their palettes and object locations\n", count);
         if (quickPlayOnly) { HookTests(argv[1], *sample, true); return 0; }
         const auto importRoot = std::filesystem::path(CM::ImportRoot());
         Check(!std::filesystem::exists(importRoot), "isolated import fixture");
         std::filesystem::create_directories(importRoot / L"Online Worms");
+        ExtendedMapsTests();
         Check(CM::Publish(*sample, CM::ImportedPath(sample->relativePath)), "stage installed colour map");
         ParserTests(*sample); PreviewFilterTests(*sample); ReferenceTests(*sample); PublishTests(*sample); EditorTests(argv[1], *sample); NativePopupLifecycleTests(); MapAlertTests(*sample); NetworkTests(*sample); PreviewResetNetworkTests(*sample); PacedNetworkTests(*sample); HandshakeBackpressureTests(*sample); SharedNetworkTests(*sample); JoiningPreviewTests(argv[1], *sample); HookTests(argv[1], *sample);
         std::filesystem::remove(CM::ImportedPath(sample->relativePath));

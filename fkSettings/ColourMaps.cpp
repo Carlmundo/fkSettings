@@ -21,6 +21,7 @@ typedef struct IUnknown IUnknown;
 #include <vector>
 #include "ColourMaps.h"
 #include "ColourMapsStrings.h"
+#include "ExtendedMaps.h"
 #include "Hooks.h"
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -33,7 +34,9 @@ namespace
         LevelStyleId = 1021, WaterId = 1020, GenerateId = 1031, EditTerrainId = 1032, SaveAsId = 1023;
     constexpr UINT ImportStringId = 447, PreviewLabelStringId = 726, TerrainStringId = 357, CancelStringId = 19;
     constexpr int PreviewVerticalOffset = 6; // Dialog units below the native Generate baseline.
-    constexpr size_t MaximumFileSize = 8 * 1024 * 1024;
+    using ExtendedMaps::MaximumFileSize;
+    using ExtendedMaps::StandardWidth;
+    using ExtendedMaps::StandardHeight;
     MapStrings strings = MakeMapStrings("en");
     std::string ImportFolderErrorText()
     {
@@ -230,7 +233,6 @@ namespace
         if (length) MultiByteToWideChar(CP_UTF8, 0, text, -1, &message[0], length);
         ShowErrorPopup(nullptr, owner, message.c_str(), ImportCaption(resourceOwner).c_str());
     }
-    constexpr int MapWidth = 1920, MapHeight = 696;
     struct Preview
     {
         int width = 0, height = 0;
@@ -246,6 +248,8 @@ namespace
     };
     struct Map
     {
+        int width = StandardWidth, height = StandardHeight;
+        bool IsExtended() const { return width != StandardWidth || height != StandardHeight; }
         std::vector<BYTE> bytes;
         std::shared_ptr<const Foreground> foreground;
         std::wstring relativePath;
@@ -259,7 +263,7 @@ namespace
         // path. Reserve the exact length before copying the terrain, since
         // even a one-byte growth could otherwise reallocate the entire LND.
         Map(const Map& source, bool border, const std::string& water)
-            : foreground(source.foreground), relativePath(source.relativePath),
+            : width(source.width), height(source.height), foreground(source.foreground), relativePath(source.relativePath),
               sourceSize(source.sourceSize), sourceCrc(source.sourceCrc),
               cavern(border), waterOffset(source.waterOffset), waterPath(water)
         {
@@ -300,7 +304,7 @@ namespace
         }
     };
 
-    const BYTE* ReadPixels(Reader& reader, size_t size, bool compressed, std::vector<BYTE>& scratch)
+    const BYTE* ReadPixels(Reader& reader, size_t size, bool compressed, std::vector<BYTE>& output)
     {
         if (!compressed)
         {
@@ -308,15 +312,17 @@ namespace
             reader.Skip(size);
             return reader.bytes.data() + offset;
         }
-        scratch.clear();
-        scratch.reserve(size);
+        // Extended terrain can decode straight into the engine file. A back-
+        // reference may only reach bytes emitted for this particular image.
+        const size_t base = output.size();
+        output.reserve(base + size);
         for (;;)
         {
             const unsigned command = reader.Byte();
             if (!(command & 0x80))
             {
-                if (scratch.size() == size) throw std::runtime_error("Image exceeds its dimensions.");
-                scratch.push_back(static_cast<BYTE>(command));
+                if (output.size() - base == size) throw std::runtime_error("Image exceeds its dimensions.");
+                output.push_back(static_cast<BYTE>(command));
                 continue;
             }
             unsigned length = (command >> 3) & 15;
@@ -324,15 +330,16 @@ namespace
             if (!length && !distance) break;
             if (length) { length += 2; ++distance; }
             else length = reader.Byte() + 18;
-            if (!distance || distance > scratch.size() || length > size - scratch.size())
+            const size_t written = output.size() - base;
+            if (!distance || distance > written || length > size - written)
                 throw std::runtime_error("Invalid compressed terrain image.");
-            while (length--) scratch.push_back(scratch[scratch.size() - distance]);
+            while (length--) output.push_back(output[output.size() - distance]);
         }
-        if (scratch.size() != size) throw std::runtime_error("Incomplete compressed terrain image.");
-        return scratch.data();
+        if (output.size() - base != size) throw std::runtime_error("Incomplete compressed terrain image.");
+        return output.data() + base;
     }
 
-    void ReadImage(Reader& reader, Map& map, unsigned imageIndex)
+    void ReadImage(Reader& reader, Map& map, unsigned imageIndex, std::vector<BYTE>* native = nullptr)
     {
         const size_t start = reader.position;
         if (reader.Dword() != 0x1a474d49) throw std::runtime_error("Missing terrain image.");
@@ -344,6 +351,7 @@ namespace
             while (reader.Byte() != 0) {}
             bits = reader.Byte();
         }
+        const size_t flagsOffset = reader.position;
         const unsigned flags = reader.Byte();
         if (bits != (imageIndex == 0 ? 8u : 1u) || (flags & ~0xc0u))
             throw std::runtime_error("Expected an 8-bit foreground and 1-bit terrain masks.");
@@ -365,22 +373,51 @@ namespace
         if (imageIndex == 0 && !(flags & 0x80)) throw std::runtime_error("The foreground has no palette.");
         const unsigned width = reader.Word(), height = reader.Word();
         const unsigned scale = imageIndex == 3 ? 8 : 1;
-        if (width * scale != MapWidth || height * scale != MapHeight)
-            throw std::runtime_error("This frontend supports standard 1920 x 696 terrain files.");
-        const size_t size = static_cast<size_t>(width) * height * bits / 8;
-        const size_t offset = reader.position;
+        if (width * scale != static_cast<unsigned>(map.width) || height * scale != static_cast<unsigned>(map.height))
+            throw std::runtime_error("Terrain image dimensions do not match the map.");
+        // The last byte of each eighth-scale mask row may have unused bits.
+        const size_t size = ((width * bits + 7) / 8) * height;
+        const bool compressed = (flags & 0x40) != 0;
+        const size_t description = flagsOffset - (start + 9);
+        // The engine expects a terminated description followed by raw rows.
+        // Keep native input in place until a layer needs rewriting. From that
+        // point on, subsequent absolute IMG end offsets must also be updated.
+        const bool rewrite = native && (!native->empty() || compressed || !description || description > 128);
+        size_t chunk = start, offset = reader.position;
+        if (rewrite)
+        {
+            if (native->empty())
+            {
+                // Four raw layers plus the bounded headers, palette and paths.
+                native->reserve(map.width * map.height * 5 / 4 + ((map.width / 8 + 7) / 8) * (map.height / 8) + 4096);
+                native->assign(map.bytes.begin(), map.bytes.begin() + start);
+            }
+            chunk = native->size();
+            native->insert(native->end(), map.bytes.begin() + start, map.bytes.begin() + start + 8);
+            native->push_back(0);
+            native->push_back(static_cast<BYTE>(bits));
+            native->push_back(static_cast<BYTE>(flags & ~0x40u));
+            native->insert(native->end(), map.bytes.begin() + flagsOffset + 1, map.bytes.begin() + reader.position);
+            offset = native->size();
+        }
         std::vector<BYTE> scratch;
-        const BYTE* pixels = ReadPixels(reader, size, (flags & 0x40) != 0, scratch);
+        const BYTE* pixels = ReadPixels(reader, size, compressed, rewrite ? *native : scratch);
         // Syroot saves embedded sizes as absolute stream positions. Other
         // writers use chunk lengths; both must describe exactly what we read.
         if (declaredEnd != reader.position && declaredEnd != reader.position - start)
             throw std::runtime_error("Incorrect terrain image size.");
+        if (rewrite)
+        {
+            if (!compressed) native->insert(native->end(), pixels, pixels + size);
+            const uint32_t end = static_cast<uint32_t>(native->size());
+            memcpy(native->data() + chunk + 4, &end, sizeof(end));
+        }
         if (foreground)
         {
             for (size_t i = 0; i < size; ++i)
                 if (pixels[i] > colors) throw std::runtime_error("Foreground index exceeds its palette.");
             foreground->offset = offset;
-            foreground->compressed = (flags & 0x40) != 0;
+            foreground->compressed = compressed && !rewrite;
             map.foreground = std::move(foreground);
         }
     }
@@ -393,8 +430,11 @@ namespace
         Reader reader{ map.bytes };
         if (reader.Dword() != 0x1a444e4c || reader.Dword() != map.bytes.size())
             throw std::runtime_error("Not a complete Worms 2 LND terrain file.");
-        if (reader.Dword() != MapWidth || reader.Dword() != MapHeight)
-            throw std::runtime_error("This frontend supports standard 1920 x 696 terrain files.");
+        const unsigned width = reader.Dword(), height = reader.Dword();
+        if (!ExtendedMaps::Supported(width, height))
+            throw std::runtime_error("Terrain dimensions must be multiples of 8, from 640 x 480 to 7680 x 2784 pixels.");
+        map.width = static_cast<int>(width);
+        map.height = static_cast<int>(height);
         unsigned border = reader.Dword();
         if (border > 1) throw std::runtime_error("Invalid cavern flag.");
         map.cavern = border != 0;
@@ -403,15 +443,27 @@ namespace
         for (unsigned i = 0; i < spawns; ++i)
         {
             int32_t x = static_cast<int32_t>(reader.Dword()), y = static_cast<int32_t>(reader.Dword());
-            if ((x != -1 || y != -1) && (x < 0 || x >= MapWidth || y < 0 || y >= MapHeight))
+            if ((x != -1 || y != -1) && (x < 0 || x >= map.width || y < 0 || y >= map.height))
                 throw std::runtime_error("Object location is outside the map.");
         }
-        reader.Dword(); // Native unknown field; preserve it in the original bytes.
-        for (unsigned i = 0; i < 4; ++i) ReadImage(reader, map, i);
+        const unsigned extraLocations = reader.Dword();
+        if (map.IsExtended() && extraLocations) throw std::runtime_error("Unsupported extra object locations.");
+        std::vector<BYTE> native;
+        for (unsigned i = 0; i < 4; ++i) ReadImage(reader, map, i, map.IsExtended() ? &native : nullptr);
+        const size_t paths = reader.position;
         reader.Path();
         map.waterOffset = reader.position;
         map.waterPath = reader.Path();
         if (reader.position != map.bytes.size()) throw std::runtime_error("Unexpected trailing terrain data.");
+        if (!native.empty())
+        {
+            map.waterOffset = native.size() + (map.waterOffset - paths);
+            native.insert(native.end(), map.bytes.begin() + paths, map.bytes.end());
+            if (native.size() > MaximumFileSize) throw std::runtime_error("Uncompressed terrain file is too large.");
+            const uint32_t size = static_cast<uint32_t>(native.size());
+            memcpy(native.data() + 4, &size, sizeof(size));
+            map.bytes.swap(native);
+        }
         return map;
     }
 
@@ -464,10 +516,12 @@ namespace
             success = ::ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) && read == bytes.size();
         }
         CloseHandle(file);
-        if (!success) throw std::runtime_error("Cannot read a complete terrain file (maximum 8 MB).");
+        if (!success) throw std::runtime_error("Cannot read a complete terrain file (maximum 32 MiB).");
+        // Multiplayer compares both the installed file and the published terrain.
+        const uint32_t sourceCrc = Checksum(bytes);
         Map map = Parse(std::move(bytes));
-        map.sourceSize = static_cast<uint32_t>(map.bytes.size());
-        map.sourceCrc = Checksum(map.bytes);
+        map.sourceSize = read;
+        map.sourceCrc = sourceCrc;
         return map;
     }
 
@@ -505,7 +559,7 @@ namespace
     using NativeSpawn = intptr_t (__cdecl*)(int, const char*, const char* const*, const char* const*);
     NativeSpawn originalSpawn = nullptr;
     void RefreshAll();
-    bool AttachGamePreview(HWND page, int controlId = 1262, bool alignBottom = false);
+    bool AttachGamePreview(HWND page, int controlId = 1262);
 
     constexpr uint32_t MapPacketType = 0x464b4d31; // FKM1, outside the native message range.
     constexpr uint32_t MapAckPacketType = 0x464b4d32;
@@ -857,7 +911,7 @@ namespace
         }
         return DefSubclassProc(window, message, wparam, lparam);
     }
-    void WatchNetworkWindow(void* object, bool joinLobby = false)
+    void WatchNetworkWindow(void* object)
     {
         if (!object) return;
         HWND window = *reinterpret_cast<HWND*>(static_cast<BYTE*>(object) + 28);
@@ -865,10 +919,8 @@ namespace
         {
             network.window = window;
             SetWindowSubclass(window, NetworkWindowProc, 0x464b4d31, 0);
-            // Only Hosting Game uses 1211. Join Game shares 1207 with the
-            // results screens, which keep their previews centred.
-            const bool hostLobby = GetDlgItem(window, 1211) != nullptr;
-            AttachGamePreview(window, hostLobby ? 1211 : 1207, hostLobby || joinLobby);
+            // Hosting Game uses 1211. Join Game and the results screens use 1207.
+            AttachGamePreview(window, GetDlgItem(window, 1211) ? 1211 : 1207);
             StartAlertTimer();
         }
     }
@@ -949,7 +1001,9 @@ namespace
     }
     Map LoadImported(const std::wstring& relative)
     {
-        Map map = Load(ImportedPath(relative).c_str()); map.relativePath = relative; return map;
+        Map map = Load(ImportedPath(relative).c_str());
+        map.relativePath = relative;
+        return map;
     }
     std::string EncodePath(const std::wstring& path)
     {
@@ -1858,7 +1912,6 @@ namespace
         RECT bounds;
         LONG style, extendedStyle;
         HWND nativeWindow = nullptr;
-        bool alignBottom = false;
     };
     std::vector<GamePreview> gamePreviews;
 
@@ -1872,16 +1925,16 @@ namespace
     {
         SetWindowPos(window, HWND_TOP, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
     }
-    RECT MapRectangle(RECT bounds, bool alignBottom = false)
+    RECT MapRectangle(RECT bounds, const Map& map)
     {
-        int width = bounds.right - bounds.left, height = MulDiv(width, MapHeight, MapWidth);
+        int width = bounds.right - bounds.left, height = MulDiv(width, map.height, map.width);
         if (height > bounds.bottom - bounds.top)
         {
             height = bounds.bottom - bounds.top;
-            width = MulDiv(height, MapWidth, MapHeight);
+            width = MulDiv(height, map.width, map.height);
         }
         const int x = bounds.left + (bounds.right - bounds.left - width) / 2;
-        const int y = alignBottom ? bounds.bottom - height : bounds.top + (bounds.bottom - bounds.top - height) / 2;
+        const int y = bounds.top + (bounds.bottom - bounds.top - height) / 2;
         return RECT{ x, y, x + width, y + height };
     }
     void RefreshGamePreview(GamePreview preview)
@@ -1904,7 +1957,8 @@ namespace
             preview.extendedStyle & ~(WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME) : preview.extendedStyle);
         SetWindowPos(preview.window, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        Position(preview.window, PreviewMap() ? MapRectangle(preview.bounds) : preview.bounds);
+        // Keep the full Game Controls box so PaintPreview can fill the margins.
+        Position(preview.window, preview.bounds);
         InvalidateRect(GetParent(preview.window), &preview.bounds, TRUE);
         InvalidateRect(preview.window, nullptr, TRUE);
     }
@@ -2112,7 +2166,8 @@ namespace
     const BYTE* ForegroundPixels(const Map& map, std::vector<BYTE>& scratch)
     {
         Reader reader{ map.bytes, map.foreground->offset };
-        return ReadPixels(reader, MapWidth * MapHeight, map.foreground->compressed, scratch);
+        scratch.clear();
+        return ReadPixels(reader, map.width * map.height, map.foreground->compressed, scratch);
     }
 
     Preview Downscale(const Map& map, int width, int height)
@@ -2126,27 +2181,36 @@ namespace
         // Integrate each destination pixel's footprint in RGB, including air.
         // Measure X in 1/width and Y in 1/height source pixels so fractional
         // edge coverage is exact even at non-integer DPI scaling ratios.
-        constexpr unsigned area = MapWidth * MapHeight;
+        const unsigned area = map.width * map.height;
         for (int y = 0; y < height; ++y)
         {
-            const int top = y * MapHeight, bottom = top + MapHeight;
+            const int top = y * map.height, bottom = top + map.height;
             for (int x = 0; x < width; ++x)
             {
-                const int left = x * MapWidth, right = left + MapWidth;
-                unsigned red = 0, green = 0, blue = 0;
+                const int left = x * map.width, right = left + map.width;
+                const int first = left / width, last = (right - 1) / width;
+                const int trimLeft = left - first * width, trimRight = (last + 1) * width - right;
+                // 7680 * 2784 * 255 exceeds a 32-bit channel sum.
+                uint64_t red = 0, green = 0, blue = 0;
                 for (int sy = top / height; sy * height < bottom; ++sy)
                 {
-                    const int dy = std::min(bottom, (sy + 1) * height) - std::max(top, sy * height);
-                    const BYTE* row = pixels + sy * MapWidth;
-                    for (int sx = left / width; sx * width < right; ++sx)
+                    const uint64_t dy = std::min(bottom, (sy + 1) * height) - std::max(top, sy * height);
+                    const BYTE* row = pixels + sy * map.width;
+                    // Sum whole samples in 32 bits. Only the two ends of the
+                    // row can be partially covered, even for a 4x map.
+                    int rowRed = 0, rowGreen = 0, rowBlue = 0;
+                    for (int sx = first; sx <= last; ++sx)
                     {
-                        const int dx = std::min(right, (sx + 1) * width) - std::max(left, sx * width);
-                        const unsigned weight = dx * dy;
                         const auto& color = palette[row[sx]];
-                        red += weight * color.rgbRed;
-                        green += weight * color.rgbGreen;
-                        blue += weight * color.rgbBlue;
+                        rowRed += color.rgbRed;
+                        rowGreen += color.rgbGreen;
+                        rowBlue += color.rgbBlue;
                     }
+                    const auto& firstColor = palette[row[first]];
+                    const auto& lastColor = palette[row[last]];
+                    red += dy * (rowRed * width - trimLeft * firstColor.rgbRed - trimRight * lastColor.rgbRed);
+                    green += dy * (rowGreen * width - trimLeft * firstColor.rgbGreen - trimRight * lastColor.rgbGreen);
+                    blue += dy * (rowBlue * width - trimLeft * firstColor.rgbBlue - trimRight * lastColor.rgbBlue);
                 }
                 result.pixels[y * width + x] = RGBQUAD{
                     static_cast<BYTE>((blue + area / 2) / area),
@@ -2169,7 +2233,7 @@ namespace
         return cache[0];
     }
 
-    void PaintPreview(HWND window, HDC dc, bool fit = false)
+    void PaintPreview(HWND window, HDC dc)
     {
         RECT rect{};
         GetClientRect(window, &rect);
@@ -2178,15 +2242,12 @@ namespace
         DeleteObject(background);
         const Map* map = PreviewMap();
         if (!map || !map->foreground) return;
-        // The overlay and the native control can both request a repaint.
-        const bool alignBottom = fit && std::any_of(gamePreviews.begin(), gamePreviews.end(),
-            [window](const GamePreview& p) { return p.alignBottom && (p.window == window || p.nativeWindow == window); });
-        const RECT picture = fit ? MapRectangle(rect, alignBottom) : rect;
+        const RECT picture = MapRectangle(rect, *map);
         const int width = picture.right - picture.left, height = picture.bottom - picture.top;
         if (width <= 0 || height <= 0) return;
         try
         {
-            if (width <= MapWidth && height <= MapHeight && (width < MapWidth || height < MapHeight))
+            if (width <= map->width && height <= map->height && (width < map->width || height < map->height))
             {
                 const auto& preview = CachedPreview(*map, width, height);
                 BITMAPINFO info{};
@@ -2203,15 +2264,15 @@ namespace
             std::vector<BYTE> scratch;
             struct { BITMAPINFOHEADER header; RGBQUAD colors[256]; } info{};
             info.header.biSize = sizeof(BITMAPINFOHEADER);
-            info.header.biWidth = MapWidth;
-            info.header.biHeight = -MapHeight;
+            info.header.biWidth = map->width;
+            info.header.biHeight = -map->height;
             info.header.biPlanes = 1;
             info.header.biBitCount = 8;
             info.header.biClrUsed = 256;
             memcpy(info.colors, map->foreground->palette.data(), sizeof(info.colors));
             info.colors[0] = PreviewAir;
             SetStretchBltMode(dc, COLORONCOLOR);
-            StretchDIBits(dc, picture.left, picture.top, width, height, 0, 0, MapWidth, MapHeight,
+            StretchDIBits(dc, picture.left, picture.top, width, height, 0, 0, map->width, map->height,
                 ForegroundPixels(*map, scratch), reinterpret_cast<BITMAPINFO*>(&info), DIB_RGB_COLORS, SRCCOPY);
         }
         catch (const std::exception&) { OutputDebugStringA("fkSettings: Could not render map preview.\n"); }
@@ -2228,7 +2289,7 @@ namespace
             HDC dc = GetDC(window);
             if (dc)
             {
-                PaintPreview(window, dc, true);
+                PaintPreview(window, dc);
                 ReleaseDC(window, dc);
                 return;
             }
@@ -2236,13 +2297,13 @@ namespace
         originalDrawReadonlyPreview(object);
     }
 
-    LRESULT CALLBACK PreviewProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR reference)
+    LRESULT CALLBACK PreviewProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR)
     {
         if (PreviewMap() && (message == WM_PAINT || message == WM_PRINTCLIENT))
         {
             PAINTSTRUCT paint{};
             HDC dc = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(wparam);
-            PaintPreview(window, dc, reference != 0);
+            PaintPreview(window, dc);
             if (message == WM_PAINT) EndPaint(window, &paint);
             return 0;
         }
@@ -2256,7 +2317,7 @@ namespace
         return DefSubclassProc(window, message, wparam, lparam);
     }
 
-    bool AttachGamePreview(HWND page, int controlId, bool alignBottom)
+    bool AttachGamePreview(HWND page, int controlId)
     {
         HWND window = GetDlgItem(page, controlId);
         if (!window) return false;
@@ -2269,8 +2330,8 @@ namespace
             HWND overlay = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"STATIC", L"", WS_CHILD | WS_CLIPSIBLINGS,
                 0, 0, bounds.right, bounds.bottom, window, nullptr, GetModuleHandleW(nullptr), nullptr);
             if (!overlay) return false;
-            if (!SetWindowSubclass(overlay, PreviewProc, 1, 1)) { DestroyWindow(overlay); return false; }
-            gamePreviews.push_back(GamePreview{ overlay, bounds, 0, 0, window, alignBottom });
+            if (!SetWindowSubclass(overlay, PreviewProc, 1, 0)) { DestroyWindow(overlay); return false; }
+            gamePreviews.push_back(GamePreview{ overlay, bounds, 0, 0, window });
             RefreshGamePreview(gamePreviews.back());
             return true;
         }
@@ -2404,7 +2465,7 @@ namespace
         MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&generate), 2);
         previewBounds.right = saveAs.right;
         previewBounds.bottom = generate.bottom;
-        previewBounds.top = previewBounds.bottom - MulDiv(previewBounds.right - previewBounds.left, MapHeight, MapWidth);
+        previewBounds.top = previewBounds.bottom - MulDiv(previewBounds.right - previewBounds.left, StandardHeight, StandardWidth);
         const LONG labelHeight = Units(window, 0, 0, 0, 10).bottom, gap = Units(window, 0, 0, 0, 2).bottom;
         const RECT labelBounds{ previewBounds.left, previewBounds.top - gap - labelHeight, previewBounds.right, previewBounds.top - gap };
         // Keep the heading in place while adding space below it for the image.
@@ -2652,7 +2713,7 @@ void JoiningLobby(void* object)
     if (!enabled) return;
     ClearCompletedRound();
     SelectNetworkHost(*reinterpret_cast<uint32_t*>(static_cast<BYTE*>(object) + 0x163c));
-    WatchNetworkWindow(object, true);
+    WatchNetworkWindow(object);
 }
 void JoiningRound(void* object)
 {

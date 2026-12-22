@@ -119,6 +119,7 @@
     <ClInclude Include="Hooks.h" />
     <ClInclude Include="ColourMaps.h" />
     <ClInclude Include="ColourMapsStrings.h" />
+    <ClInclude Include="ExtendedMaps.h" />
     <ClInclude Include="WaterFix.h" />
     <ClInclude Include="WeaponTabOrder.h" />
     <ClInclude Include="SecretWeapons.h" />
