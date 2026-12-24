@@ -14,6 +14,7 @@ typedef struct IUnknown IUnknown;
 #include "SecretWeapons.h"
 #include "SecretWeaponsStrings.h"
 #include "ExtendedOptions.h"
+#include "EditorHints.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -92,6 +93,7 @@ namespace
         HWND list;
         HWND panel;
         HWND slider;
+        EditorHints::State hint;
         HWND value;
         std::array<HWND, Settings::None> propertyLabels{};
         std::array<HWND, Settings::None> propertyControls{};
@@ -153,14 +155,15 @@ namespace
     }
 
     constexpr int BouncesControlId = 52000;
+    constexpr int ReinforcementsControlId = 52005;
 
     int LabelId(Settings::Property property)
     {
-        static_assert(Settings::None == 20, "Update LabelId when adding properties");
-        // No. bounces has no vanilla string or hint ID; use an unused range so
-        // the native cursor handler's (controlId + 500) lookup cannot hit an
-        // unrelated frontend resource string.
+        static_assert(Settings::None == 21, "Update LabelId when adding properties");
+        // Custom rows use unused IDs so the native (controlId + 500) hint
+        // lookup cannot hit an unrelated frontend resource string.
         if (property == Settings::Bounces) return BouncesControlId;
+        if (property == Settings::Reinforcements) return ReinforcementsControlId;
         if (property == Settings::Stock) return 5000;
         const int ids[] = {5040,5005,5010,5015,5025,5035,5045,5050,5160,5165,5075,5090,5080,5085,5095,5055,5060,2077};
         return ids[property];
@@ -178,6 +181,7 @@ namespace
     std::wstring PropertyLabel(Settings::Property property)
     {
         if (property == Settings::Bounces) return strings.strNoBounces;
+        if (property == Settings::Reinforcements) return strings.strReinforcements;
         return NativeText(LabelId(property));
     }
 
@@ -285,6 +289,7 @@ namespace
     void RefreshProperties(Editor& editor)
     {
         const bool switchingWeapon = editor.layoutWeapon != editor.secretIndex;
+        if (switchingWeapon) EditorHints::ClearHint(editor.hint);
         const auto& weapon = Settings::Weapons[editor.secretIndex];
         RECT client{};
         GetClientRect(editor.panel, &client);
@@ -296,14 +301,14 @@ namespace
             if (property == Settings::Stock) continue;
             for (size_t part = 0; part < 3; ++part)
             {
-                if (property == Settings::Remembered && part == 2) continue;
-                RECT bounds = property == Settings::Remembered && part < 2 ? editor.checkRects[part] : editor.rowRects[part];
-                if (property == Settings::Remembered && part < 2)
+                if (Settings::IsCheckbox(property) && part == 2) continue;
+                RECT bounds = Settings::IsCheckbox(property) && part < 2 ? editor.checkRects[part] : editor.rowRects[part];
+                if (Settings::IsCheckbox(property) && part < 2)
                     OffsetRect(&bounds, 0, editor.rowRects[0].top);
                 OffsetRect(&bounds, 0, rowOffset);
                 contentBottom = (std::max)(contentBottom, static_cast<int>(bounds.bottom));
             }
-            rowOffset += property == Settings::Remembered ? 2 * editor.checkHeight : editor.rowHeight;
+            rowOffset += Settings::IsCheckbox(property) ? 2 * editor.checkHeight : editor.rowHeight;
         }
         const int scrollMax = contentBottom + 16 - 1; // Native form view's bottom padding.
         const int maxScroll = (std::max)(0, scrollMax - static_cast<int>(client.bottom) + 1);
@@ -349,20 +354,20 @@ namespace
                 if (unitReadout && part == 1)
                     bounds.right = readoutLeft - (editor.rowRects[2].left - editor.rowRects[1].right);
                 if (unitReadout && part == 2) { bounds.left = readoutLeft; bounds.right = readoutRight; }
-                if (property == Settings::Remembered && part < 2)
+                if (Settings::IsCheckbox(property) && part < 2)
                 {
                     bounds = editor.checkRects[part];
                     OffsetRect(&bounds, 0, editor.rowRects[0].top);
                 }
                 OffsetRect(&bounds, 0, rowOffset - targetScroll);
                 SetBoundsIfChanged(editor.panel, rows[part], bounds);
-                const bool visible = property != Settings::Remembered || part != 2;
+                const bool visible = !Settings::IsCheckbox(property) || part != 2;
                 SetVisibleIfChanged(rows[part], visible);
             }
             if (GetWindow(previous, GW_HWNDNEXT) != control)
                 SetWindowPos(control, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             previous = control;
-            if (property == Settings::Remembered)
+            if (Settings::IsCheckbox(property))
             {
                 const LRESULT desired = value ? BST_CHECKED : BST_UNCHECKED;
                 if (SendMessageW(control, BM_GETCHECK, 0, 0) != desired)
@@ -383,7 +388,7 @@ namespace
                 PropertyText(property, value, text);
                 SetTextIfChanged(readout, text);
             }
-            rowOffset += property == Settings::Remembered ? 2 * editor.checkHeight : editor.rowHeight;
+            rowOffset += Settings::IsCheckbox(property) ? 2 * editor.checkHeight : editor.rowHeight;
         }
         SCROLLINFO current{sizeof(current), SIF_RANGE | SIF_PAGE | SIF_POS};
         GetScrollInfo(editor.panel, SB_VERT, &current);
@@ -532,6 +537,8 @@ namespace
         UINT_PTR, DWORD_PTR reference)
     {
         auto& editor = *reinterpret_cast<Editor*>(reference);
+        if (editor.hint.hoveredControl && (message == WM_MOUSEMOVE || (message == WM_SHOWWINDOW && !wParam)))
+            EditorHints::ClearHint(editor.hint);
         if (message == WM_VSCROLL || message == WM_MOUSEWHEEL)
         {
             int position = editor.scroll;
@@ -564,7 +571,7 @@ namespace
                     for (size_t i = 0; i < weapon.count; ++i)
                         if (weapon.properties[i] == property)
                         {
-                            const int value = property == Settings::Remembered
+                            const int value = Settings::IsCheckbox(property)
                                 ? SendMessageW(editor.propertyControls[p], BM_GETCHECK, 0, 0) == BST_CHECKED
                                 : static_cast<int>(SendMessageW(editor.propertyControls[p], TBM_GETPOS, 0, 0));
                             if (Settings::Get(secretProperties, editor.secretIndex, property) != value)
@@ -641,6 +648,7 @@ namespace
         }
         if (message == WM_NCDESTROY)
         {
+            EditorHints::ClearHint(editor->hint);
             RemovePropW(window, ContextProperty);
             editorWindows.erase(std::remove(editorWindows.begin(), editorWindows.end(), window), editorWindows.end());
             RemoveWindowSubclass(window, EditorProc, subclassId);
@@ -763,11 +771,15 @@ namespace
             const auto property = static_cast<Settings::Property>(p);
             if (property == Settings::Stock) continue;
             const int id = LabelId(property);
-            editor->propertyLabels[p] = create(L"STATIC", L"", 0, stockRects[0], id);
-            editor->propertyControls[p] = create(property == Settings::Remembered ? L"BUTTON" : TRACKBAR_CLASSW,
-                L"", WS_TABSTOP | (property == Settings::Remembered ? BS_AUTOCHECKBOX : TBS_AUTOTICKS | TBS_TOP), stockRects[1], id + 1);
+            const bool reinforcements = property == Settings::Reinforcements;
+            editor->propertyLabels[p] = create(L"STATIC", L"", reinforcements ? SS_NOTIFY : 0, stockRects[0], id);
+            editor->propertyControls[p] = create(Settings::IsCheckbox(property) ? L"BUTTON" : TRACKBAR_CLASSW,
+                L"", WS_TABSTOP | (Settings::IsCheckbox(property) ? BS_AUTOCHECKBOX : TBS_AUTOTICKS | TBS_TOP), stockRects[1], id + 1);
             editor->propertyValues[p] = create(L"STATIC", L"", 0, stockRects[2], id + 2);
             propertiesCreated &= editor->propertyLabels[p] && editor->propertyControls[p] && editor->propertyValues[p];
+            if (reinforcements && propertiesCreated)
+                propertiesCreated = EditorHints::Attach(editor->propertyLabels[p], editor->hint, strings.hintReinforcements) &&
+                    EditorHints::Attach(editor->propertyControls[p], editor->hint, strings.hintReinforcements);
             if (editor->propertyControls[p]) propertiesCreated &= SetWindowSubclass(editor->propertyControls[p],
                 PropertyFocus, 1, reinterpret_cast<DWORD_PTR>(editor)) != FALSE;
         }
@@ -968,8 +980,8 @@ namespace
     };
     #pragma pack(pop)
     static_assert(sizeof(SchemeExtension171) == 36, "1.7.1 is PLUS and eight stock DWORDs");
-    static_assert(sizeof(SchemeExtension) == 103, "Current .wep is PLUS and 99 grouped value bytes");
-    static_assert(sizeof(NetworkExtension) == 127, "Lobby extension carries stocks and all weapon properties");
+    static_assert(sizeof(SchemeExtension) == 104, "Current .wep is PLUS and 100 grouped value bytes");
+    static_assert(sizeof(NetworkExtension) == 128, "Lobby extension carries stocks and all weapon properties");
 
     bool ValidNetworkExtension(const NetworkExtension& extension)
     {
@@ -1040,7 +1052,9 @@ namespace
         {
             secretStocks.fill(0);
             secretProperties = Settings::Defaults();
-            if (payloadLength == std::tuple_size<ExtendedWeaponPacket>::value)
+            // Older hosts sent the same block without the final checkbox.
+            constexpr size_t legacySize = sizeof(ExtendedWeaponPacket) - 1;
+            if (payloadLength == sizeof(ExtendedWeaponPacket) || payloadLength == legacySize)
             {
                 NetworkExtension extension{};
                 memcpy(&extension, static_cast<const BYTE*>(packet) + NativeWeaponPacketSize, payloadLength - NativeWeaponPacketSize);
@@ -1212,6 +1226,7 @@ void SetLanguage(const std::string& language)
             SendMessageW(editor->list, LB_SETCURSEL, selection, 0);
             SendMessageW(editor->list, LB_SETTOPINDEX, top, 0);
             Refresh(*editor);
+            EditorHints::Refresh(editor->hint);
         }
 }
 }

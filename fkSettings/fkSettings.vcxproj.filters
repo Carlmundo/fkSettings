@@ -44,6 +44,7 @@
     <ClInclude Include="SecretWeaponsStrings.h">
       <Filter>Headers</Filter>
     </ClInclude>
+    <ClInclude Include="EditorHints.h"><Filter>Headers</Filter></ClInclude>
     <ClInclude Include="ExtendedOptions.h">
       <Filter>Headers</Filter>
     </ClInclude>

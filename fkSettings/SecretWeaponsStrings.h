@@ -18,10 +18,11 @@ namespace SecretWeapons
         std::wstring strMineStrike;
         std::wstring strWormStrike;
         std::wstring strNoBounces;
+        std::wstring strReinforcements;
+        std::wstring hintReinforcements;
     };
 
     // Imported menu names; longer native alternatives are kept as commented assignments.
-    // Chinese has no supplied game translation and retains English placeholders.
     inline WeaponStrings MakeWeaponStrings(const std::string& language)
     {
         WeaponStrings strings{};
@@ -39,6 +40,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Minový nálet";
             strings.strWormStrike = L"Červí nálet";
             strings.strNoBounces = L"Počet odrazů";
+            strings.strReinforcements = L"Posily";
+            strings.hintReinforcements = L"\nPomocí této volby přidáš do svého týmu nové červy.";
             break;
 
         case 1: // de
@@ -53,6 +56,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Minenangriff";
             strings.strWormStrike = L"Würmerangriff";
             strings.strNoBounces = L"Anzahl Abpraller";
+            strings.strReinforcements = L"Verstärkung";
+            strings.hintReinforcements = L"\nDamit kannst du neue Würmer für dein Team absetzen.";
             break;
 
         case 2: // en
@@ -68,6 +73,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Mine Strike";
             strings.strWormStrike = L"Worm Strike";
             strings.strNoBounces = L"No. bounces";
+            strings.strReinforcements = L"Reinforcements";
+            strings.hintReinforcements = L"\nUse this to deploy new worms to your team.";
             break;
 
         case 3: // es
@@ -82,6 +89,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Lluvia de minas";
             strings.strWormStrike = L"Ataque Worm";
             strings.strNoBounces = L"Número de rebotes";
+            strings.strReinforcements = L"Refuerzos";
+            strings.hintReinforcements = L"\nUsa esta opción para desplegar nuevos gusanos en tu equipo.";
             break;
 
         case 4: // es-419
@@ -96,6 +105,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Lluvia de minas";
             strings.strWormStrike = L"Ataque de gusanos";
             strings.strNoBounces = L"Número de rebotes";
+            strings.strReinforcements = L"Refuerzos";
+            strings.hintReinforcements = L"\nUsa esta opción para desplegar nuevos gusanos en tu equipo.";
             break;
 
         case 5: // fr
@@ -110,6 +121,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Attaque à la mine";
             strings.strWormStrike = L"Attaque de vers";
             strings.strNoBounces = L"Nombre de rebonds";
+            strings.strReinforcements = L"Renforts";
+            strings.hintReinforcements = L"\nUtilisez cette option pour déployer de nouveaux vers dans votre équipe.";
             break;
 
         case 6: // is
@@ -124,6 +137,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Jarðsprengjuárás";
             strings.strWormStrike = L"Ormaárás";
             strings.strNoBounces = L"Fjöldi skoppa";
+            strings.strReinforcements = L"Liðsauki";
+            strings.hintReinforcements = L"\nNotaðu þetta til að bæta nýjum ormum við liðið þitt.";
             break;
 
         case 7: // it
@@ -138,6 +153,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Attacco mine";
             strings.strWormStrike = L"Attacco dei vermi";
             strings.strNoBounces = L"Numero di rimbalzi";
+            strings.strReinforcements = L"Rinforzi";
+            strings.hintReinforcements = L"\nUsa questa opzione per schierare nuovi vermi nella tua squadra.";
             break;
 
         case 8: // nl
@@ -152,6 +169,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Mijnenregen";
             strings.strWormStrike = L"Wormenaanval";
             strings.strNoBounces = L"Aantal stuiters";
+            strings.strReinforcements = L"Versterkingen";
+            strings.hintReinforcements = L"\nGebruik deze optie om nieuwe wormen aan je team toe te voegen.";
             break;
 
         case 9: // pl
@@ -166,6 +185,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Atak Minowy";
             strings.strWormStrike = L"Robaczy Atak";
             strings.strNoBounces = L"Liczba odbić";
+            strings.strReinforcements = L"Posiłki";
+            strings.hintReinforcements = L"\nUżyj tej opcji, aby zrzucić nowe robaki dla swojej drużyny.";
             break;
 
         case 10: // pt
@@ -180,6 +201,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Ataque de Minas";
             strings.strWormStrike = L"Ataque Minhoca";
             strings.strNoBounces = L"Número de ressaltos";
+            strings.strReinforcements = L"Reforços";
+            strings.hintReinforcements = L"\nUsa esta opção para lançar novas minhocas para a tua equipa.";
             break;
 
         case 11: // pt-br
@@ -194,6 +217,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Ataque de Minas";
             strings.strWormStrike = L"Ataque de Minhocas";
             strings.strNoBounces = L"Número de quiques";
+            strings.strReinforcements = L"Reforços";
+            strings.hintReinforcements = L"\nUse esta opção para lançar novas minhocas para a sua equipe.";
             break;
 
         case 12: // ru
@@ -208,6 +233,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Минный удар";
             strings.strWormStrike = L"Удар червей";
             strings.strNoBounces = L"Число отскоков";
+            strings.strReinforcements = L"Подкрепление";
+            strings.hintReinforcements = L"\nИспользуйте эту опцию, чтобы высадить новых червяков для своей команды.";
             break;
 
         case 13: // sv
@@ -222,6 +249,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"Minangrepp";
             strings.strWormStrike = L"Maskangrepp";
             strings.strNoBounces = L"Antal studsar";
+            strings.strReinforcements = L"Förstärkning";
+            strings.hintReinforcements = L"\nAnvänd det här alternativet för att släppa ner nya maskar till ditt lag.";
             break;
         case 14: // zh-Hans
             strings.strSalvationArmy = L"救世军";
@@ -235,6 +264,8 @@ namespace SecretWeapons
             strings.strMineStrike = L"地雷空袭";
             strings.strWormStrike = L"虫虫空袭";
             strings.strNoBounces = L"弹跳次数";
+            strings.strReinforcements = L"增援";
+            strings.hintReinforcements = L"\n启用此选项，让空投的虫虫加入你的队伍。";
             break;
 
         }

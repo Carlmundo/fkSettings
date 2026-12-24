@@ -287,6 +287,7 @@ static void LaunchTests()
     for (size_t index = 0; index < EO::OptionCount + 2; ++index)
     {
         EO::values = Pattern(index);
+        SW::Settings::Set(SW::secretProperties, 9, SW::Settings::Reinforcements, index % 2);
         void* file = EO::OpenFile(gamePath, "wb");
         Check(file != nullptr, "open launch game fixture");
         Check(GetFileAttributesA(sidecarPath) == INVALID_FILE_ATTRIBUTES, "old match sidecar removed before write");
@@ -303,8 +304,10 @@ static void LaunchTests()
             "Fort Mode occupies exactly extended.dat byte 0x1F");
         SW::Settings::Bytes properties;
         Check(Read(properties.data(),1,properties.size(),sidecar)==properties.size() && properties==SW::Properties(),
-            "ninety-one weapon-group bytes follow Fort Mode in frontend order");
-        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==123, "sidecar byte order and exact length");
+            "ninety-two weapon-group bytes follow Fort Mode in frontend order");
+        Check(extension.values == Pattern(index) && fgetc(sidecar) == EOF && ftell(sidecar)==124, "sidecar byte order and exact length");
+        Check(fseek(sidecar, 0x7b, SEEK_SET) == 0 && fgetc(sidecar) == static_cast<int>(index % 2),
+            "Reinforcements writes exactly 0 or 1 at the end of extended.dat");
         Check(fseek(sidecar, 0x3d, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 2, SW::Settings::Bounces) &&
             fseek(sidecar, 0x46, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 3, SW::Settings::Bounces) &&
             fseek(sidecar, 0x69, SEEK_SET) == 0 && fgetc(sidecar) == SW::Settings::Get(SW::Properties(), 8, SW::Settings::Stock) &&
@@ -334,7 +337,7 @@ static void LaunchTests()
     Check(GetFileAttributesA("Release/extended-options-launch/extended.dat.tmp") == INVALID_FILE_ATTRIBUTES,
         "failed sidecar leaves no partial file");
     RemoveDirectoryA(sidecarPath);
-    puts("PASS: 123-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
+    puts("PASS: 124-byte launch sidecar, Fort Mode at 0x1F, existing option offsets, native game.dat preservation, stream lifetime and write failure");
 }
 
 static std::vector<BYTE> sent;
@@ -507,7 +510,7 @@ static void EditorTests(const char* path)
     GetWindowRect(editor->controls[0], &godBounds);
     HWND hoveredGod = PointerTarget(window, POINT{ godBounds.left + 5, godBounds.top + 5 });
     SendMessageW(hoveredGod, WM_SETCURSOR, reinterpret_cast<WPARAM>(hoveredGod), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-    Check(EO::WindowText(hintBox) == configuredGodHint, "mouse routing shows user configured English God Mode hint");
+    Check(EditorHints::WindowText(hintBox) == configuredGodHint, "mouse routing shows user configured English God Mode hint");
     SendMessageW(hoveredGod, WM_MOUSELEAVE, 0, 0);
     Check(scrollTotal.cx == native.right && scrollTotal.cy > native.bottom, "extend native scroll height without changing width");
     const int expectedOffsets[] = { 0, 11, 22, 33, 64, 75, 86, 97, 108, 119, 130, 141, 152, 163, 174,
@@ -683,12 +686,12 @@ static void EditorTests(const char* path)
             if (control)
             {
                 SendMessageW(control, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
-                Check(EO::WindowText(hintBox) == hint, "checkbox and trackbar show option hint");
+                Check(EditorHints::WindowText(hintBox) == hint, "checkbox and trackbar show option hint");
                 SetWindowTextW(hintBox, L"Native cursor hint");
                 SendMessageW(control, WM_SETCURSOR, reinterpret_cast<WPARAM>(control), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-                Check(EO::WindowText(hintBox) == hint, "custom hint takes precedence after frontend cursor handling");
+                Check(EditorHints::WindowText(hintBox) == hint, "custom hint takes precedence after frontend cursor handling");
                 SendMessageW(control, WM_MOUSELEAVE, 0, 0);
-                Check(EO::WindowText(hintBox).empty(), "leaving an extended control clears its hint");
+                Check(EditorHints::WindowText(hintBox).empty(), "leaving an extended control clears its hint");
             }
         for (HWND label : { editor->labels[index], editor->readouts[index] })
             if (label)
@@ -696,10 +699,10 @@ static void EditorTests(const char* path)
                 SetWindowTextW(hintBox, L"Native background hint");
                 SendMessageW(label, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
                 SendMessageW(label, WM_SETCURSOR, reinterpret_cast<WPARAM>(label), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-                Check(EO::WindowText(hintBox) == L"Native background hint",
+                Check(EditorHints::WindowText(hintBox) == L"Native background hint",
                     "static labels and readouts do not display option hints");
                 DWORD_PTR reference = 0;
-                Check(!GetWindowSubclass(label, EO::HintProc, 1, &reference), "static text has no hint handler");
+                Check(!GetWindowSubclass(label, EditorHints::HintProc, reinterpret_cast<UINT_PTR>(&editor->hint), &reference), "static text has no hint handler");
             }
     }
     SetWindowTextW(hintBox, L"Native background hint");
@@ -709,9 +712,9 @@ static void EditorTests(const char* path)
     Check(PointerTarget(window, groupPoint) == window, "group background passes hits to page");
     ScreenToClient(window, &groupPoint);
     SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(groupPoint.x, groupPoint.y));
-    Check(EO::WindowText(hintBox) == L"Native background hint", "main group does not replace hint box text");
+    Check(EditorHints::WindowText(hintBox) == L"Native background hint", "main group does not replace hint box text");
     DWORD_PTR groupHintReference = 0;
-    Check(!GetWindowSubclass(editor->group, EO::HintProc, 1, &groupHintReference), "main group has no hint handler");
+    Check(!GetWindowSubclass(editor->group, EditorHints::HintProc, reinterpret_cast<UINT_PTR>(&editor->hint), &groupHintReference), "main group has no hint handler");
     SendMessageW(window, WM_MOUSELEAVE, 0, 0);
     Check(SendMessageW(editor->group, WM_NCHITTEST, 0, 0) == HTTRANSPARENT, "group retains mouse transparency");
     for (HWND control : { editor->labels[EO::ToIndex(EO::OptionIndex::SuperShopperCrates)], editor->readouts[EO::ToIndex(EO::OptionIndex::SuperShopperCrates)] })
@@ -724,20 +727,20 @@ static void EditorTests(const char* path)
     SendMessageW(editor->controls[0], WM_MOUSEMOVE, 0, 0);
     SendMessageW(editor->controls[1], WM_MOUSEMOVE, 0, 0);
     SendMessageW(editor->controls[0], WM_MOUSELEAVE, 0, 0);
-    Check(EO::WindowText(hintBox) == EO::strings.hintHighJump, "late leave does not erase next extended hint");
+    Check(EditorHints::WindowText(hintBox) == EO::strings.hintHighJump, "late leave does not erase next extended hint");
     SetWindowTextW(hintBox, L"Next native hint");
     SendMessageW(editor->controls[1], WM_MOUSELEAVE, 0, 0);
-    Check(EO::WindowText(hintBox) == L"Next native hint", "leave does not erase a native control hint");
-    Check(EO::WindowText(unrelated1003) == L"Unrelated button", "hint lookup does not write to other controls with ID 1003");
+    Check(EditorHints::WindowText(hintBox) == L"Next native hint", "leave does not erase a native control hint");
+    Check(EditorHints::WindowText(unrelated1003) == L"Unrelated button", "hint lookup does not write to other controls with ID 1003");
     SendMessageW(editor->controls[0], WM_MOUSEMOVE, 0, 0);
     for (const char* language : { "de", "en" })
     {
         EO::SetLanguage(language);
-        Check(EO::WindowText(hintBox) == EO::strings.hintGodMode, "language change refreshes currently hovered customized hint");
+        Check(EditorHints::WindowText(hintBox) == EO::strings.hintGodMode, "language change refreshes currently hovered customized hint");
         wchar_t text[150]{};
         GetWindowTextW(editor->group, text, 150);
         Check(text == EO::strings.strExtendedOptions, "language updates attached group title");
-        Check(EO::WindowText(herdHeading) == EO::strings.strHerd, "language updates the shared herd heading");
+        Check(EditorHints::WindowText(herdHeading) == EO::strings.strHerd, "language updates the shared herd heading");
         for (const auto& option : EO::Options)
         {
             const size_t index = EO::ToIndex(option.index);
@@ -813,7 +816,7 @@ static void EditorTests(const char* path)
     EO::strings.hintGodMode = L"Closing hint";
     SendMessageW(editor->controls[0], WM_MOUSEMOVE, 0, 0);
     DestroyWindow(window);
-    Check(EO::WindowText(hintBox).empty(), "destroying hovered editor clears its hint without a dangling context");
+    Check(EditorHints::WindowText(hintBox).empty(), "destroying hovered editor clears its hint without a dangling context");
     EO::SetLanguage("en");
     Check(EO::editors.empty() && !(GetWindowLongPtrW(container, GWL_EXSTYLE) & WS_EX_CONTROLPARENT), "editor cleanup restores ancestor styles");
 
@@ -1390,7 +1393,7 @@ static void DefaultButtonTests(BYTE* frontend, const char* path)
             Check(option.IsSlider() ? SendMessageW(editor->controls[i], TBM_GETPOS, 0, 0) == 0 :
                 SendMessageW(editor->controls[i], BM_GETCHECK, 0, 0) == BST_UNCHECKED,
                 "native Default button refreshes all visible extended controls to zero");
-            if (option.IsSlider()) Check(EO::WindowText(editor->readouts[i]) == EO::ValueText(option),
+            if (option.IsSlider()) Check(EditorHints::WindowText(editor->readouts[i]) == EO::ValueText(option),
                 "native Default button restores special zero captions");
         }
     }

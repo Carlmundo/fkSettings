@@ -126,6 +126,7 @@
     <ClInclude Include="SecretWeaponSettings.h" />
     <ClInclude Include="FrontendNetwork.h" />
     <ClInclude Include="SecretWeaponsStrings.h" />
+    <ClInclude Include="EditorHints.h" />
     <ClInclude Include="ExtendedOptions.h" />
     <ClInclude Include="ExtendedOptionsStrings.h" />
     <ClInclude Include="NetworkTeams.h" />

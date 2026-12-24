@@ -25,6 +25,9 @@ static void LanguageTests()
         SW::SetLanguage(language);
         for (size_t i = 0; i < english.size(); ++i)
             Check(*SW::Weapons[i].name == english[i], "English and fallback preserve names");
+        Check(SW::strings.strReinforcements == L"Reinforcements" &&
+            SW::strings.hintReinforcements == L"\nUse this to deploy new worms to your team.",
+            "Reinforcements uses the requested English label and hint");
         Check(SW::strings.strNoBounces == L"No. bounces", "English and fallback use No. bounces label");
     }
     const std::array<const wchar_t*, 10> chinese{
@@ -108,10 +111,10 @@ static void SchemeTests()
             SW::secretStocks[i] = (stock + i) % 100;
         const auto stocks = SW::secretStocks;
         Check(SW::WriteFile(payload, SW::WeaponRecordSize, SW::NativeWeaponCount, stream) == 38, "save payload");
-        Check(ftell(stream) == 0x1547, "extension file length");
+        Check(ftell(stream) == 0x1548, "extension file length");
         fflush(stream);
         fseek(stream, 0x14e0, SEEK_SET);
-        std::array<BYTE, 103> trailer{};
+        std::array<BYTE, 104> trailer{};
         Check(fread(trailer.data(), 1, trailer.size(), stream) == trailer.size(), "read saved trailer");
         Check(memcmp(trailer.data(), "PLUS", 4) == 0, "PLUS signature at native payload end");
         const size_t groupOffsets[]{0,14,23,33,43,53,62,69,81,90};
@@ -391,7 +394,7 @@ static SW::Settings::Bytes PropertyPattern()
         for (size_t i = 0; i < weapon.count; ++i)
         {
             const auto property = weapon.properties[i];
-            const int value = property == SW::Settings::Remembered ? 1 : property == SW::Settings::Retreat ? -1 :
+            const int value = SW::Settings::IsCheckbox(property) ? 1 : property == SW::Settings::Retreat ? -1 :
                 static_cast<int>(19 + weapon.offset + i) % (SW::Settings::Maximum(property) + 1);
             SW::Settings::Write(bytes, SW::Settings::FieldOffset(weapon, i), property,
                 SW::Settings::Width(property) == 2 ? 1234 + int(i) : value);
@@ -459,6 +462,10 @@ static void PartialSchemeTests()
         if(length==84)
             Check(S::Get(SW::secretProperties,7,S::HomingTime)==9789 && SW::secretStocks[7]==stocks[7] && SW::secretStocks[8]==0 && SW::secretStocks[9]==0,
                 "compact partial homing word retains available byte and defaults missing custom weapons");
+        if (length == 103)
+            Check(S::Get(SW::secretProperties, 9, S::Reinforcements) == 0 &&
+                S::Get(SW::secretProperties, 9, S::BombDamage) == S::Get(properties, 9, S::BombDamage),
+                "previous ten-weapon schemes keep damage and default Reinforcements to off");
         if(length==85)
             Check(SW::secretStocks[8]==0 && SW::secretStocks[9]==0 &&
                 S::Get(SW::secretProperties,8,S::BombDamage)==50 && S::Get(SW::secretProperties,9,S::BombDamage)==30,
@@ -485,7 +492,7 @@ static void PartialSchemeTests()
             FILE* upgraded=nullptr; Check(tmpfile_s(&upgraded)==0 && upgraded,"open upgraded scheme fixture");
             fwrite(header,1,sizeof(header),upgraded);
             SW::WriteFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded);
-            Check(ftell(upgraded)==5447,"saving 1.7.1 scheme upgrades to current compact size");
+            Check(ftell(upgraded)==5448,"saving 1.7.1 scheme upgrades to current compact size");
             fseek(upgraded,sizeof(header),SEEK_SET);
             SW::secretStocks.fill(99); SW::secretProperties.fill(0xFF);
             SW::ReadFile(payload,SW::WeaponRecordSize,SW::NativeWeaponCount,upgraded); fclose(upgraded);
@@ -569,8 +576,8 @@ static void PropertyTests()
 {
     namespace S = SW::Settings;
     const auto pattern = PropertyPattern();
-    Check(S::Valid(pattern) && pattern.size() == 91 && S::FileOffset == 0x20 && S::FileSize == 123, "property ranges and exact grouped contract");
-    Check(sizeof(SW::NetworkExtension) == 127 && SW::NetworkPacket{}.size() == 1727, "lobby weapon packet carries 91-byte property block");
+    Check(S::Valid(pattern) && pattern.size() == 92 && S::FileOffset == 0x20 && S::FileSize == 124, "property ranges and exact grouped contract");
+    Check(sizeof(SW::NetworkExtension) == 128 && SW::NetworkPacket{}.size() == 1728, "lobby weapon packet carries 92-byte property block");
     const size_t offsets[]{0,13,21,30,39,48,56,62,73,82};
     Check(S::Weapons[8].id == 49 && S::Weapons[9].id == 50 &&
         S::FileOffset + S::Weapons[8].offset == 0x69 && S::FileOffset + S::Weapons[9].offset == 0x72 &&
@@ -615,6 +622,16 @@ static void PropertyTests()
     SW::secretProperties=S::Defaults();
     SW::ReceiveWeaponNetworkPacket(nullptr,42,42,packet.data(),packet.size(),ReceiveProperties);
     Check(SW::secretProperties==pattern,"host property packet round trip");
+    Check(packet.back() == 1 && S::Defaults().back() == 0, "host can opt in to Reinforcements");
+    SW::ReceiveWeaponNetworkPacket(nullptr,42,42,packet.data(),packet.size()-1,ReceiveProperties);
+    auto legacy = pattern;
+    legacy.back() = 0;
+    Check(SW::secretProperties == legacy, "old host preserves all values and turns off Reinforcements");
+    auto invalid = packet;
+    invalid.back() = 2;
+    SW::ReceiveWeaponNetworkPacket(nullptr,42,42,invalid.data(),invalid.size(),ReceiveProperties);
+    Check(SW::secretProperties == S::Defaults(), "non-boolean Reinforcements invalidates packet");
+    SW::ReceiveWeaponNetworkPacket(nullptr,42,42,packet.data(),packet.size(),ReceiveProperties);
     auto other=packet;
     other[SW::NativeWeaponPacketSize+36+2]=2; // Salvation Army Remembered.
     SW::ReceiveWeaponNetworkPacket(nullptr,43,42,other.data(),other.size(),ReceiveProperties);
@@ -626,7 +643,7 @@ static void PropertyTests()
         "Nuclear Bomb land sink rate is its last attribute with the full byte range and native default");
     Check(S::Maximum(S::Delay)==99 && S::Maximum(S::CrateAmmo)==99 && S::Maximum(S::CrateWeight)==100 &&
         S::Maximum(S::Retreat)==60 && S::Minimum(S::ExplosionBias)==0,"requested vanilla value limits");
-    puts("PASS: all 73 property bytes, No. bounces, Salvation Army fuse, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
+    puts("PASS: all 92 property bytes, No. bounces, Salvation Army fuse, vanilla limits, per-weapon layout, scheme/network round trips and host authority");
 }
 
 static int nativeSelectCalls = 0;
@@ -796,6 +813,8 @@ static void EditorTests()
     layout.dialog.cy = 206;
     HWND root = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, nullptr, DialogProc, 0);
     Check(root != nullptr, "create outer dialog for focus regression");
+    HWND hintBox = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 360, 580, 42,
+        root, reinterpret_cast<HMENU>(1003), nullptr, nullptr);
     HWND container = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
         0, 0, 600, 360, root, nullptr, nullptr, nullptr);
     layout.dialog.style = WS_CHILD | WS_VISIBLE;
@@ -973,9 +992,43 @@ static void EditorTests()
             const auto property=definition.properties[f];
             if(property==SW::Settings::Stock) continue;
             HWND input=editor->propertyControls[property];
-            const int value=property==SW::Settings::Remembered ? 1 : SW::Settings::Width(property)==2 ? 8765 :
+            const int value=SW::Settings::IsCheckbox(property) ? 1 : SW::Settings::Width(property)==2 ? 8765 :
                 property==SW::Settings::OverrideFuse ? 27 : property==SW::Settings::LandSinkRate ? 255 : SW::Settings::Minimum(property);
-            if(property==SW::Settings::Remembered)
+            if (property == SW::Settings::Reinforcements)
+            {
+                HWND label = editor->propertyLabels[property];
+                Check(definition.id == 50 && f + 1 == definition.count &&
+                    (GetWindowLongW(input, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX &&
+                    !(GetWindowLongW(editor->propertyValues[property], GWL_STYLE) & WS_VISIBLE) &&
+                    SendMessageW(input, BM_GETCHECK, 0, 0) == BST_UNCHECKED,
+                    "Worm Strike ends in an unchecked Reinforcements checkbox without a readout");
+                SendMessageW(input, BM_CLICK, 0, 0);
+                Check(SW::Properties().back() == 1, "clicking the checkbox enables Reinforcements");
+                SendMessageW(input, BM_CLICK, 0, 0);
+                Check(SW::Properties().back() == 0, "second click disables Reinforcements");
+                SendMessageW(input, WM_SETCURSOR, reinterpret_cast<WPARAM>(input), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+                Check(EditorHints::WindowText(hintBox) == L"\nUse this to deploy new worms to your team.",
+                    "checkbox displays English hint in the frontend");
+                for (auto code : {"cs","de","es","es-419","fr","is","it","nl","pl","pt","pt-br","ru","sv","zh-Hans","en"})
+                {
+                    SW::SetLanguage(code);
+                    const auto& text = SW::strings;
+                    Check(EditorHints::WindowText(label) == text.strReinforcements &&
+                        EditorHints::WindowText(hintBox) == text.hintReinforcements &&
+                        !text.strReinforcements.empty() && text.hintReinforcements.find_first_not_of(L"\n") == 1 &&
+                        (!strcmp(code,"en") || (text.strReinforcements != L"Reinforcements" &&
+                            text.hintReinforcements != L"\nUse this to deploy new worms to your team.")),
+                        "every supported language updates the label and hovered hint");
+                }
+                SendMessageW(label, WM_MOUSEMOVE, 0, 0);
+                SendMessageW(input, WM_MOUSELEAVE, 0, 0);
+                Check(EditorHints::WindowText(hintBox) == SW::strings.hintReinforcements,
+                    "moving onto the label retains the hint");
+                SendMessageW(label, WM_MOUSELEAVE, 0, 0);
+                Check(EditorHints::WindowText(hintBox).empty() && EditorHints::WindowText(defaultButton) == L"Default",
+                    "leaving the row clears the hint and preserves the editor Default button");
+            }
+            if(SW::Settings::IsCheckbox(property))
             {
                 SendMessageW(input,BM_SETCHECK,BST_CHECKED,0);
                 SendMessageW(editor->panel,WM_COMMAND,MAKEWPARAM(SW::LabelId(property)+1,BN_CLICKED),reinterpret_cast<LPARAM>(input));
@@ -1007,6 +1060,7 @@ static void EditorTests()
     }
     if (GetEnvironmentVariableA("FK_SECRET_PREVIEW", nullptr, 0))
     {
+        const auto editedProperties = SW::secretProperties;
         SW::secretProperties=SW::Settings::Defaults();
         SendMessageW(list,LB_SETCURSEL,38,0); SW::SelectWeapon(object.data(),nullptr);
         SW::Scroll(*editor,0); PreviewPanel(editor->panel,"Release/secret-salvation-top.bmp");
@@ -1019,7 +1073,11 @@ static void EditorTests()
         SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-magic-bottom.bmp");
         SendMessageW(list,LB_SETCURSEL,44,0); SW::SelectWeapon(object.data(),nullptr);
         SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-nuclear-bottom.bmp");
-        SendMessageW(list,LB_SETCURSEL,45,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Settings::Set(SW::secretProperties, 9, SW::Settings::Reinforcements, 1);
+        SendMessageW(list,LB_SETCURSEL,47,0); SW::SelectWeapon(object.data(),nullptr);
+        SW::Scroll(*editor,INT_MAX); PreviewPanel(editor->panel,"Release/secret-reinforcements.bmp");
+        SW::secretProperties = editedProperties;
+        SW::Refresh(*editor);
     }
     const auto stocksBeforeLanguage = SW::secretStocks;
     const LRESULT selectionBeforeLanguage = SendMessageW(list, LB_GETCURSEL, 0, 0);
@@ -1268,7 +1326,7 @@ static void EditorTests()
             const int scrollBeforeLanguage=editor->scroll;
             SW::SetLanguage("en"); // Refresh labels after the native resource module changes.
             Check(editor->scroll==scrollBeforeLanguage && SW::secretProperties==previousProperties,
-                "language refresh preserves scrolling and all seventy property bytes");
+                "language refresh preserves scrolling and all weapon properties");
             wchar_t expected[512]{},actual[512]{};
             LoadStringW(translated,5000,expected,512);
             GetWindowTextW(GetDlgItem(editor->panel,5000),actual,512);
@@ -1282,6 +1340,13 @@ static void EditorTests()
                 const auto property=definition.properties[f];
                 if(property==SW::Settings::Stock) continue;
                 GetWindowTextW(editor->propertyLabels[property],actual,512);
+                if (property == SW::Settings::Reinforcements)
+                {
+                    Check(SW::strings.strReinforcements == actual &&
+                        SW::NativeText(SW::ReinforcementsControlId + 501).empty(),
+                        "Reinforcements uses its own label and a free hint ID");
+                    continue;
+                }
                 if(property==SW::Settings::Bounces)
                 {
                     Check(SW::strings.strNoBounces == actual,

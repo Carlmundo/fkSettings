@@ -9,6 +9,7 @@ typedef struct IUnknown IUnknown;
 #include <vector>
 #include "Hooks.h"
 #include "ExtendedOptions.h"
+#include "EditorHints.h"
 #include "ExtendedOptionsStrings.h"
 #include "SecretWeapons.h"
 
@@ -214,10 +215,7 @@ namespace
     {
         void* object;
         HWND group = nullptr;
-        HWND hoveredControl = nullptr;
-        HWND hintWindow = nullptr;
-        const std::wstring* activeHint = nullptr;
-        std::wstring shownHint;
+        EditorHints::State hint;
         // Values, control IDs and HWND arrays all use explicit storage indexes.
         std::array<HWND, OptionCount> controls{};
         std::array<HWND, OptionCount> labels{};
@@ -320,75 +318,6 @@ namespace
         RefreshEditors();
     }
 
-    HWND FindHintWindow(HWND control)
-    {
-        for (HWND parent = GetParent(control); parent; parent = GetParent(parent))
-            if (HWND hint = GetDlgItem(parent, 1003))
-            {
-                wchar_t type[32]{};
-                GetClassNameW(hint, type, 32);
-                // Other dialogs reuse 1003 for buttons; only target the hint text.
-                if (_wcsicmp(type, L"STATIC") == 0) return hint;
-            }
-        return nullptr;
-    }
-
-    std::wstring WindowText(HWND window)
-    {
-        std::wstring text(static_cast<size_t>(GetWindowTextLengthW(window)) + 1, L'\0');
-        const int length = GetWindowTextW(window, &text[0], static_cast<int>(text.size()));
-        text.resize(length);
-        return text;
-    }
-
-    void ShowHint(Editor& editor, HWND control, const std::wstring& hint)
-    {
-        if (editor.hoveredControl != control)
-        {
-            TRACKMOUSEEVENT tracking{ sizeof(tracking), TME_LEAVE, control, 0 };
-            TrackMouseEvent(&tracking);
-        }
-        editor.hoveredControl = control;
-        editor.hintWindow = FindHintWindow(control);
-        editor.activeHint = &hint;
-        editor.shownHint = hint;
-        if (editor.hintWindow && WindowText(editor.hintWindow) != hint)
-            SetWindowTextW(editor.hintWindow, hint.c_str());
-    }
-
-    void ClearHint(Editor& editor)
-    {
-        // A native control may already have replaced our hint before the leave
-        // notification arrives. Clear only text that still belongs to us.
-        if (IsWindow(editor.hintWindow) && WindowText(editor.hintWindow) == editor.shownHint)
-            SetWindowTextW(editor.hintWindow, L"");
-        editor.hoveredControl = nullptr;
-        editor.hintWindow = nullptr;
-        editor.activeHint = nullptr;
-        editor.shownHint.clear();
-    }
-
-    LRESULT CALLBACK HintProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
-        UINT_PTR id, DWORD_PTR reference)
-    {
-        auto hint = reinterpret_cast<const std::wstring*>(reference);
-        auto editor = static_cast<Editor*>(GetPropW(GetParent(window), ContextProperty));
-        if (message == WM_MOUSELEAVE || message == WM_NCDESTROY)
-        {
-            if (editor && editor->hoveredControl == window) ClearHint(*editor);
-            if (message == WM_NCDESTROY) RemoveWindowSubclass(window, HintProc, id);
-        }
-        // Let the frontend cursor handler run first, then supply our custom hint.
-        const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
-        if (editor && (message == WM_MOUSEMOVE ||
-            (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT)))
-        {
-            ShowHint(*editor, window, *hint);
-            if (message == WM_SETCURSOR) return TRUE;
-        }
-        return result;
-    }
-
     LRESULT CALLBACK GroupProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
         UINT_PTR id, DWORD_PTR)
     {
@@ -404,7 +333,7 @@ namespace
         auto editor = reinterpret_cast<Editor*>(reference);
         const int index = static_cast<int>(LOWORD(wParam)) - FirstCheckId;
         const Option* option = index >= 0 && index < static_cast<int>(OptionCount) ? FindOption(index) : nullptr;
-        if (message == WM_MOUSEMOVE && editor->hoveredControl) ClearHint(*editor);
+        if (message == WM_MOUSEMOVE && editor->hint.hoveredControl) EditorHints::ClearHint(editor->hint);
         if (message == WM_COMMAND && HIWORD(wParam) == BN_CLICKED && index >= 0 &&
             option && !option->IsSlider() &&
             reinterpret_cast<HWND>(lParam) == editor->controls[index])
@@ -427,7 +356,7 @@ namespace
             }
         if (message == WM_NCDESTROY)
         {
-            ClearHint(*editor);
+            EditorHints::ClearHint(editor->hint);
             RemoveWindowSubclass(window, EditorProc, id);
             RemovePropW(window, ContextProperty);
             editors.erase(std::remove(editors.begin(), editors.end(), window), editors.end());
@@ -523,8 +452,7 @@ namespace
                 success = editor->controls[i] != nullptr;
             }
             if (success)
-                success = SetWindowSubclass(editor->controls[i], HintProc, 1,
-                    reinterpret_cast<DWORD_PTR>(option.hint)) != FALSE;
+                success = EditorHints::Attach(editor->controls[i], editor->hint, *option.hint);
         }
         if (success) success = SetWindowPos(editor->group, HWND_BOTTOM, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE;
@@ -694,8 +622,7 @@ void SetLanguage(const std::string& language)
                 if (!option.IsSlider())
                     SetWindowTextW(editor->controls[index], option.label->c_str());
             }
-            if (editor->hoveredControl && editor->activeHint)
-                ShowHint(*editor, editor->hoveredControl, *editor->activeHint);
+            EditorHints::Refresh(editor->hint);
         }
 }
 

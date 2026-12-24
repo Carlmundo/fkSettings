@@ -3,22 +3,24 @@
 #include <cstddef>
 #include <cstdint>
 
-// Wire contract shared with wkExtendedOptions. No padding or tags in this block:
+// Shared by fkSettings and wkExtendedOptions. No padding or tags in this block.
 // the 73 native secret-weapon property bytes start at extended.dat offset 0x20
-// (after Fort Mode at 0x1F), followed at 0x69 by 18 bytes for Mine Strike (49)
-// and Worm Strike (50), each starting with its one-byte initial stock.
+// (after Fort Mode at 0x1F), followed by Mine Strike (49) at 0x69 and
+// Worm Strike (50) at 0x72. Reinforcements is the optional final byte at 0x7B.
 namespace SecretWeaponSettings
 {
     enum Property { Damage, Delay, Retreat, Remembered, CrateAmmo, CrateWeight,
-        BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, Bounces, Stock, None };
+        BlastPower, ExplosionBias, Bomblets, BombDamage, ClusterCount, ClusterDamage, ClusterPower, ClusterAngle, OverrideFuse, HomingDelay, HomingTime, LandSinkRate, Bounces, Stock, Reinforcements, None };
     constexpr size_t NativeSecretWeaponCount = 8;
     constexpr size_t CustomWeaponCount = 2;
     constexpr size_t WeaponCount = NativeSecretWeaponCount + CustomWeaponCount;
     constexpr size_t NativeSecretByteCount = 73;
-    constexpr size_t CustomWeaponByteCount = 18;
+    constexpr size_t CustomWeaponByteCount = 19;
     constexpr size_t ByteCount = NativeSecretByteCount + CustomWeaponByteCount;
     constexpr size_t FileOffset = 32;
     constexpr size_t FileSize = FileOffset + ByteCount;
+    constexpr size_t LegacyFileSize = 0x7B;
+    constexpr bool IsCheckbox(Property property) { return property == Remembered || property == Reinforcements; }
     constexpr bool IsCustomWeapon(int id) { return id >= 49; }
     using Bytes = std::array<uint8_t, ByteCount>;
     struct Weapon
@@ -40,7 +42,7 @@ namespace SecretWeaponSettings
         {47,56, 6, {Delay, Retreat, Remembered, CrateAmmo, CrateWeight, LandSinkRate}},
         {48,62, 9, {Delay, Retreat, CrateAmmo, CrateWeight, Damage, BlastPower, ExplosionBias, HomingDelay, HomingTime}},
         {49,73, 9, {Stock, Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}},
-        {50,82, 9, {Stock, Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage}}
+        {50,82,10, {Stock, Delay, Retreat, CrateAmmo, CrateWeight, BlastPower, ExplosionBias, Bomblets, BombDamage, Reinforcements}}
     };
     constexpr size_t Width(Property property)
     {
@@ -62,7 +64,7 @@ namespace SecretWeaponSettings
         }
         return offset == ByteCount;
     }
-    static_assert(Contiguous(), "Weapon groups must occupy exactly ninety-one consecutive bytes");
+    static_assert(Contiguous() && FileSize == LegacyFileSize + 1, "Append Reinforcements after Worm Strike damage");
     inline int Decode(Property property, uint8_t value)
     {
         return property == Retreat
@@ -84,7 +86,7 @@ namespace SecretWeaponSettings
     inline int Maximum(Property property)
     {
         return property == Bounces ? 15 : property == OverrideFuse ? 30 : Width(property) == 2 ? 10000 :
-            property == Remembered ? 1 : property == Retreat ? 60 :
+            IsCheckbox(property) ? 1 : property == Retreat ? 60 :
             property == Stock || property == Delay || property == CrateAmmo ? 99 :
             property == ExplosionBias || property == CrateWeight ? 100 : 255;
     }
